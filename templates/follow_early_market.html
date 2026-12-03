@@ -1,0 +1,9 @@
+{% extends 'base.html' %}
+{% block title %}35秒跟随市场热门侧{% endblock %}
+{% block head %}<script defer src="/static/follow-early-market.js"></script>{% endblock %}
+{% block content %}
+<a class="back" href="/strategy/cheap-side-early-entry">← 返回策略研究</a>
+<section class="study-hero"><div class="eyebrow">PREREGISTERED / READ-ONLY</div><h1>35秒跟随市场热门侧</h1><p>预先固定的 5 分钟盘假说：开盘后第 35 秒，若热门侧盘口中间价代表的概率为 55%–80%，按其卖一价最多买入 $1，持有至官方结算。不会下单。</p></section>
+<section class="panel study-section"><h2>固定规则</h2><p>只使用登记时间之后开始的轮次。取第 35 秒至第 37 秒内首笔记录；热门侧按两侧买一／卖一中间价择高。入场用卖一及该档挂量，计 BTC 5 分钟盘官方价格相关 taker 费。反向模型变体仅纳入模型给热门侧的概率比市场低超过 5 个百分点的交易。模型固定为开盘校正、Coinbase 1 秒报酬、过去 60 秒波动、60 秒 TWAP 概率；该模型是研究估计，不是 Chainlink 实时报价。</p><p id="follow-status" class="study-hint">正在读取…</p><p id="follow-warning" class="study-hint"></p></section>
+<section class="panel study-section"><h2>前瞻结果</h2><div class="study-table-wrap"><table class="study-table"><thead><tr><th>规则</th><th>信号</th><th>已结算交易</th><th>胜率</th><th>平均入场卖价</th><th>净盈亏</th><th>净盈亏 90% bootstrap CI</th><th>状态</th></tr></thead><tbody id="follow-results"><tr><td colspan="8">正在计算…</td></tr></tbody></table></div><p class="study-hint">置信区间对已结算每笔盈亏进行 5,000 次有放回重抽样，表示此样本下总盈亏的统计不确定性；不包含成交误差。主规则达 200 笔已结算交易后停止纳入新轮次，并保留反向模型在同一段期间的结果。</p><h3>最近信号</h3><div id="follow-recent" class="study-hint">等待新轮次…</div></section>
+{% endblock %}

@@ -1,0 +1,48 @@
+{% extends 'base.html' %}
+{% block title %}公允值模型研究{% endblock %}
+{% block head %}<script defer src="/static/chart.umd.min.js"></script><script defer src="/static/fair-value.js"></script>{% endblock %}
+{% block content %}
+<a class="back" href="/strategy/cheap-side-early-entry">← 返回早期入场研究</a>
+<section class="study-hero"><div class="eyebrow">READ-ONLY / BACKTEST ONLY</div><h1>公允值模型</h1><p>用 Coinbase 现价、开盘目标价 K 和已实现波动率估计 P(Up)，再和盘口卖一价、市场隐含概率比较。只读取已记录数据；不会下单。</p>
+<div class="hero-charts">
+  <div class="hero-chart"><div class="hero-chart-head"><h2>校准曲线：模型 vs 市场</h2><select id="chart-h" aria-label="周期"><option value="5m">5 分钟盘</option><option value="15m">15 分钟盘</option></select></div><div class="hero-chart-wrap"><canvas id="cal-chart"></canvas></div><small id="cal-chart-note">读取中…</small></div>
+  <div class="hero-chart"><div class="hero-chart-head"><h2>最近一轮：模型 P(Up) vs 市场隐含</h2></div><div class="hero-chart-wrap"><canvas id="round-chart"></canvas></div><small id="round-chart-note">读取中…</small></div>
+</div></section>
+<section class="panel study-section">
+  <h2>模型与数据来源</h2>
+  <p class="study-hint"><strong>原模型</strong>：P(Up) = N( ln(S/K) / (σ·√T) )。S = Coinbase BTC/USD 现价；K = 开盘时 Polymarket 公布的目标价（<code>crypto-price</code> 接口的 <code>openPrice</code>）；σ = 回看窗口内已实现波动率，单位为每√秒；T = 剩余秒数，单位一致。</p>
+  <p class="study-hint"><strong>TWAP 模型（修订）</strong>：Chainlink BTC/USD TWAP 是滚动 60 秒的<strong>价格</strong>加权平均。以到期边界的 60 秒 TWAP 作为结算值 X、Polymarket <code>openPrice</code> 作为开盘目标 K，比较 X ≥ K；相等算 Up。这里的边界取值是根据规则和数据流的模型解释，仍需用 Chainlink 官方边界报告逐轮核实。<br>
+  设当前修正后价格 S，未来价格局部近似 S + SσW，L = 60 秒、T = 剩余秒数。T ≥ L 时，均值 m = S、方差 v = (Sσ)²(T − 2L/3)；T &lt; L 时，已走过部分的算术均价为 Ā，m = ((L−T)Ā + TS)/L、v = (Sσ)²T³/(3L²)。P(Up) ≈ N((m−K)/√v)。已走过部分用 Coinbase 每秒样本近似，不是 Chainlink 原始报告；波动和基差都会造成偏差。</p>
+  <p class="study-hint"><strong>5 秒收益 σ</strong>：1 秒 Coinbase 报价带有微观噪声，会把已实现波动率推高；5 秒版本用每个时点往前至少 5 秒的收益（重叠），平方后除以对应时长。<strong>基差修正</strong>：基差 b = K − 开盘后首个 Coinbase 样本（5 秒内，开盘时已知，无前视），整轮不变，用 S + b 代替 S。原版与修正版都保留以便对照。</p>
+  <div id="rules-box" class="study-hint">正在读取市场规则…</div>
+  <div class="sizing-inputs">
+    <label>模型<select id="model"><option value="spot">原模型（现价）</option><option value="twap" selected>TWAP 模型</option></select></label>
+    <label>σ 回看窗口<select id="sigma"><option value="60">1 分钟</option><option value="180">3 分钟</option><option value="300" selected>5 分钟</option></select></label>
+    <label>σ 估计<select id="vol"><option value="1s">1 秒收益</option><option value="5s" selected>5 秒收益</option></select></label>
+    <label>基差<select id="basis"><option value="raw">无修正</option><option value="open" selected>开盘基差修正</option></select></label>
+    <label>对冲锁定：两侧总价 + 费用 ≤ <input id="lock" type="number" min="0.5" max="1" step="0.01" value="0.97"></label>
+  </div>
+  <button class="study-button" id="run-fv">重新计算</button>
+  <p id="fv-status" class="study-hint" role="status">正在读取记录…</p>
+</section>
+<section class="panel study-section"><h2>数据覆盖与 Up 基准率</h2>
+<div class="study-table-wrap"><table class="study-table compare-table"><thead><tr><th>周期</th><th>已记录轮次</th><th>已有 K</th><th>已结算</th><th>合格轮次</th><th>模型点数</th><th>规则已核对</th><th>最新 K（距开盘）</th><th>开盘基差 K−Coinbase（美元）</th><th>样本 Up 基准率</th></tr></thead><tbody id="coverage"></tbody></table></div>
+<p class="study-hint">合格轮次 = K 与官方结算结果都已知，开盘后 5 秒内开始采样、结束前 5 秒仍有样本，且至少覆盖 80% 秒数。K 在本功能上线前未记录的轮次由接口事后回填。15 分钟盘从本功能上线起才开始采样，需要时间积累。Up 基准率是合格轮次中结算为 Up 的比例；样本偏向某一方向时，校准表的差异不一定说明模型有偏。</p></section>
+<section class="panel study-section"><h2>校准：模型 vs 市场隐含概率</h2>
+<p class="study-hint">把概率按 5% 分桶，对比这些时点所属轮次实际结算为 Up 的比例。模型与市场用的是同一批时点（两侧都有卖价），Brier 分数可直接比较，越低越好。该口径排除了某侧没有卖单的接近结算时点，所以模型 Brier 会比只看模型时偏高。同一轮的逐秒样本高度相关，「轮次」列才是独立样本的下限。</p>
+<div id="calibration"></div></section>
+<section class="panel study-section"><h2>σ 回看窗口对比（1／3／5 分钟）</h2>
+<p class="study-hint">使用上面选择的基差与 σ 估计方式，两种模型 × 三个窗口。Brier 取同一批时点；最后一列是优势 &gt; 5¢、持有到结算的净盈亏。</p>
+<div id="sigma-table"></div></section>
+<section class="panel study-section"><h2>优势信号回测</h2>
+<p class="study-hint">优势 = 模型概率 − 卖一价 − taker 费（0.05·p·(1−p)）。<strong>入场规则</strong>：开盘后前 30 秒不入场；优势必须在同一侧连续 ≥ 5 秒都 &gt; 阈值，第 5 秒用当时卖价买入；每轮只取首次，首笔最多 $1（含费），受卖一挂量限制。「持有」=持有到结算；「锁定」=之后若另一侧挂量足够且两侧总价 + 费用 ≤ 锁定阈值，买入另一侧锁定；「锁定 10%」=只有锁定利润 ≥ 总成本 10%（总价 ≤ 1/1.1 ≈ 0.909，且不高于锁定阈值）时才锁定。其余持有到结算。未模拟延迟、排队、盘口冲击或部分成交。价差 = Up 卖一 + Down 卖一 − 1（两侧互补）。</p>
+<div id="edge-tables"></div></section>
+<section class="panel study-section"><h2>触发记录</h2>
+<div class="sizing-inputs"><label>优势阈值<select id="log-th"><option value="0.02">&gt; 2¢</option><option value="0.05" selected>&gt; 5¢</option><option value="0.1">&gt; 10¢</option></select></label></div>
+<p class="study-hint">使用上面选择的模型、σ、基差设置。每笔显示入场时的开盘后秒数、卖一挂量、价差，以及三种策略的盈亏（🔒 = 已锁定）。</p>
+<div id="trade-log"></div></section>
+<section class="panel study-section"><h2>与「便宜侧 ≤2¢」固定价规则对比</h2>
+<p class="study-hint">同一批合格轮次、同一费用与 $1 上限、同一锁定规则。固定价规则沿用原定义：开盘后前 40% 时间（5 分钟盘 120 秒，15 分钟盘 360 秒）内首次任一侧卖一 ≤ 2¢ 即买入，没有 30 秒和持续 5 秒限制。优势规则使用上面选择的基差、σ 估计和回看窗口，两种模型并列。</p>
+<div class="study-table-wrap"><table class="study-table compare-table"><thead><tr><th>周期</th><th>规则</th><th>策略</th><th>合格轮次</th><th>交易</th><th>已锁定</th><th>胜率</th><th>净盈亏</th><th>每笔平均</th><th>最大回撤</th></tr></thead><tbody id="compare"></tbody></table></div></section>
+<div class="notice"><span>ⓘ</span><div>K 来自 Polymarket 的目标价接口，S 来自 Coinbase，二者数据源不同，存在基差。TWAP 模型用本页的 Coinbase 样本代替 Chainlink 已实现部分，同样受基差影响。快照不是成交记录；样本很小，任何盈亏数字都不构成结论。</div></div>
+{% endblock %}

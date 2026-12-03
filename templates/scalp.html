@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% block title %}止盈短线回放{% endblock %}
+{% block head %}<script defer src="/static/scalp.js"></script>{% endblock %}
+{% block content %}
+<a class="back" href="/strategy/cheap-side-early-entry">← 返回早期入场研究</a>
+<section class="study-hero"><div class="eyebrow">READ-ONLY / BACKTEST ONLY</div><h1>止盈短线回放</h1><p>比较早期 10–40¢ 入场后的止盈、止损与退出方法。只回放记录过的买一、卖一和挂量；不会下单。</p></section>
+<section class="panel study-section">
+  <h2>回放条件</h2>
+  <div class="sizing-inputs">
+    <label>开盘后入场窗口（秒）<input id="early" type="number" min="30" max="240" value="120"></label>
+    <label>BTC 波动回看（秒）<input id="vol-window" type="number" min="5" max="120" value="30"></label>
+    <label>收盘前退出（秒）<input id="time-exit" type="number" min="5" max="120" value="30"></label>
+  </div>
+  <button class="study-button" id="run-scalp">重新回放</button>
+  <p id="scalp-status" class="study-hint" role="status">正在读取记录…</p>
+  <p class="study-hint">价格档是入场上限：10／20／30／40¢，下限均为 10¢。每轮每档只取首次触及，首笔最多 $1，必须有足够卖一挂量。波动档使用触发前 N 秒的 Coinbase BTC/USD 绝对涨跌幅；它不是 Polymarket 结算价。</p>
+  <p class="study-hint">止盈／止损按退出报价扣费后的每份价值判断。卖出使用同侧买一；锁定使用对侧卖一；「择优」比较两者。退出量受显示挂量限制，剩余份额持有到官方结算；没有可用退出报价时全仓结算。入场与实际退出部分各计 taker 费。未模拟下单延迟、盘口冲击及真实成交。</p>
+</section>
+<section class="panel study-section"><h2>参数组合结果</h2>
+<p id="scalp-warning" class="study-hint"></p>
+<label class="study-field"><input id="show-all" type="checkbox"> 显示全部参数组合（含没有信号的组合）</label>
+<div class="study-table-wrap"><table class="study-table compare-table"><thead><tr><th>入场上限</th><th>BTC 波动</th><th>止盈</th><th>止损</th><th>时间退出</th><th>退出方法</th><th>样本／信号</th><th>交易</th><th>胜率</th><th>保本胜率</th><th>平均盈利</th><th>平均亏损</th><th>净盈亏</th><th>最大回撤</th><th>部分退出／待结算</th></tr></thead><tbody id="scalp-results"><tr><td colspan="15">正在回放…</td></tr></tbody></table></div>
+<h3>退出报价核对</h3><div id="scalp-quotes" class="study-hint">等待样本…</div>
+<p class="study-hint">保本胜率 = 平均亏损绝对值 ÷（平均盈利 + 平均亏损绝对值），仅在两类交易都有样本时显示。盈亏与最大回撤按每次最多 $1 首笔投入的已完成交易计算；未退出份额按官方结算计入。合格轮次只含覆盖完整、早期至少 80% 秒数有样本，且买一、卖一与 BTC 价格可用于回放的轮次。旧记录没有买一，不能计入。</p>
+<p class="study-hint">官方 BTC 5 分钟盘 taker 费：份数 × 0.05 × 价格 × (1−价格)。<a href="https://docs.polymarket.com/trading/fees" target="_blank" rel="noopener noreferrer">查看 Polymarket 费率文件 ↗</a></p>
+</section>
+{% endblock %}

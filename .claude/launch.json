@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dev",
+      "runtimeExecutable": "make",
+      "runtimeArgs": ["dev"],
+      "port": 8097
+    }
+  ]
+}
