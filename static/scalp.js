@@ -40,7 +40,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!checks.length) quotes.textContent = '当前展示的组合尚无退出报价样本。';
     for (const q of checks) {
       const line = document.createElement('p');
-      line.textContent = `轮次 ${new Date(q.period_start * 1000).toLocaleString()} · 卖买一净值/份 ${money(q.sell_net_per_share)}（买一 ${money(q.sell_bid)}） · 买对侧锁定净值/份 ${money(q.lock_net_per_share)}（对侧卖一 ${money(q.opposite_ask)}） · 选用 ${q.chosen} · 退出 ${q.exited_shares} 份 · 剩余结算 ${q.remaining_shares} 份`;
+      line.textContent = `轮次 ${SiteTime.format(q.period_start * 1000)} · 卖买一净值/份 ${money(q.sell_net_per_share)}（买一 ${money(q.sell_bid)}） · 买对侧锁定净值/份 ${money(q.lock_net_per_share)}（对侧卖一 ${money(q.opposite_ask)}） · 选用 ${q.chosen} · 退出 ${q.exited_shares} 份 · 剩余结算 ${q.remaining_shares} 份`;
       quotes.append(line);
     }
   }

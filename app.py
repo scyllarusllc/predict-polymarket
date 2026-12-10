@@ -2,32 +2,56 @@ from __future__ import annotations
 
 import json
 import hashlib
+import csv
+import io
+import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from urllib.parse import urlencode
 from urllib.request import Request as URLRequest, urlopen
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from pydantic import BaseModel, Field
-from fastapi.responses import HTMLResponse
+import httpx
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from translation import translate_many
 import cheap_side
+import browser_capture
+import early_longshot
+import lead_fade
+import lead_fade_convergence
+import lead_fade_volatility
+import live_trade
+import lead_fade_books
+import safe_lead
+import safe_lead_collector
+import safe_lead_realtime
 import scalp
 import fair_value
 import follow_early_market
 import sandwich_arbitrage
 import four_studies
 import collector_service
-from settings import ResearchSettings, load as load_settings, save as save_settings
+import stocks_data
+import stocks_lab
+import stocks_paper
+import stocks_symbol
+from settings import ResearchSettings, cheap_side_retest_start, load as load_settings, save as save_settings
+from settings import initialize_safe_ask_schedule, seed_fade_thresholds
 
 ROOT = Path(__file__).parent
 GAMMA = 'https://gamma-api.polymarket.com'
 app = FastAPI(title='Predict Polymarket')
+app.include_router(live_trade.router)
 app.mount('/static', StaticFiles(directory=ROOT / 'static'), name='static')
 templates = Jinja2Templates(directory=ROOT / 'templates')
 _cache = {}
@@ -44,6 +68,14 @@ def ui_version():
 
 
 templates.env.globals['ui_version'] = ui_version
+templates.env.globals['site_timezone'] = lambda: load_settings().timezone
+
+
+def report_timezone(name):
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(422, '无效时区')
 
 
 @app.get('/api/ui-version')
@@ -53,7 +85,38 @@ def get_ui_version():
 
 @app.on_event('startup')
 def start_study_collector():
+    initialize_safe_ask_schedule()
+    seed_fade_thresholds(live_trade.current_round(), safe_lead.MIN_Z, safe_lead.MIN_TAKER_ROI)
+    with live_trade.trade_db() as con, con:
+        live_trade.initialize_fade_hedge_table(con)
     collector_service.ensure_started()
+    app.state.auto_stopping = threading.Event()
+    app.state.book_threads = [
+        threading.Thread(target=live_trade.book_worker, args=(app.state.auto_stopping, strategy),
+                         name=strategy + '-book', daemon=True)
+        for strategy in (live_trade.SAFE_LEAD, live_trade.LEAD_FADE)
+    ]
+    app.state.book_threads.append(threading.Thread(
+        target=lead_fade_books.stream.run, args=(app.state.auto_stopping,), name='lead-fade-market-stream', daemon=True))
+    app.state.book_threads.extend(
+        threading.Thread(target=live_trade.live_exit_worker, args=(app.state.auto_stopping, strategy),
+                         name=strategy + '-exit', daemon=True)
+        for strategy in (live_trade.SAFE_LEAD, live_trade.LEAD_FADE)
+    )
+    app.state.book_threads.append(threading.Thread(
+        target=live_trade.fade_hedge_worker, args=(app.state.auto_stopping,), name='lead-fade-hedge', daemon=True))
+    app.state.book_threads.append(threading.Thread(
+        target=safe_lead_realtime.refresh_worker, args=(app.state.auto_stopping,),
+        name='realtime-report', daemon=True))
+    for thread in app.state.book_threads:
+        thread.start()
+
+
+@app.on_event('shutdown')
+def stop_auto_worker():
+    app.state.auto_stopping.set()
+    for thread in app.state.book_threads:
+        thread.join(timeout=2)
 
 
 @app.get('/process', response_class=HTMLResponse)
@@ -64,6 +127,27 @@ def process_page(request: Request):
 @app.get('/api/process')
 def process_api():
     return collector_service.status()
+
+
+@app.get('/process/browser-capture', response_class=HTMLResponse)
+def browser_capture_page(request: Request):
+    return templates.TemplateResponse(request, 'browser_capture.html', {})
+
+
+@app.get('/api/process/browser-capture')
+def browser_capture_progress(limit: int = Query(100, ge=1, le=500)):
+    return browser_capture.progress(limit)
+
+
+@app.post('/api/process/browser-capture')
+def browser_capture_ingest(batch: browser_capture.Batch, request: Request, authorization: str | None = Header(None)):
+    if not browser_capture.authorized(authorization):
+        raise HTTPException(401, '无效的采集密钥')
+    try:
+        return browser_capture.ingest(batch, request.headers.get('user-agent', ''),
+                                      on_firefox=lead_fade_books.notify_firefox)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 CATEGORIES = [
     ('hot', '热门', None), ('realtime', '● 实时', None), ('combo', '◫ 组合', None), ('breaking', '突发', None),
     ('new', '最新', None), ('politics', '政治', 'politics'),
@@ -134,6 +218,7 @@ def clean_market(raw):
         'volume24hr': float(raw.get('volume24hr') or 0),
         'liquidity': float(raw.get('liquidityNum') or 0),
         'end_date': (raw.get('endDate') or '')[:10],
+        'end_at': raw.get('endDate') or '',
         'url': 'https://polymarket.com/event/' + (event.get('slug') or raw.get('slug') or ''),
         'restricted': bool(raw.get('restricted')),
         'updated_at': raw.get('updatedAt') or '',
@@ -180,7 +265,7 @@ def home(request: Request, q: str = '', category: str = 'hot'):
     if q:
         markets = [item for item in markets if q.casefold() in item['question'].casefold()]
     label = next(label for key, label, _ in CATEGORIES if key == category)
-    return templates.TemplateResponse(request, 'index.html', {'markets': markets, 'q': q, 'category': category, 'category_label': label, 'categories': CATEGORIES, 'updated': datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')})
+    return templates.TemplateResponse(request, 'index.html', {'markets': markets, 'q': q, 'category': category, 'category_label': label, 'categories': CATEGORIES, 'updated': datetime.now(timezone.utc).isoformat()})
 
 
 @app.get('/market/{market_id}', response_class=HTMLResponse)
@@ -263,6 +348,368 @@ def cheap_side_page(request: Request):
     return templates.TemplateResponse(request, 'cheap_side.html', {'settings': load_settings()})
 
 
+@app.get('/strategy/early-longshot', response_class=HTMLResponse)
+def early_longshot_page(request: Request):
+    return templates.TemplateResponse(request, 'early_longshot.html',
+                                      {'assets': early_longshot.ASSETS, 'periods': early_longshot.PERIODS})
+
+
+@app.get('/strategy/safe-lead', response_class=HTMLResponse)
+def safe_lead_page(request: Request):
+    return templates.TemplateResponse(request, 'safe_lead.html', {})
+
+
+@app.get('/strategy/safe-lead-realtime', response_class=HTMLResponse)
+def safe_lead_realtime_page(request: Request):
+    return templates.TemplateResponse(request, 'safe_lead_realtime.html', {})
+
+
+@app.get('/strategy/lead-fade', response_class=HTMLResponse)
+def lead_fade_page(request: Request):
+    return templates.TemplateResponse(request, 'lead_fade.html', {})
+
+
+@app.get('/api/strategy/lead-fade')
+def lead_fade_api(offset: int = Query(0, ge=0), limit: int = Query(500, ge=1, le=500),
+                  zone: str = Query('UTC', max_length=80), scope: Literal['forward','all'] = 'forward'):
+    return lead_fade.report(offset, limit, report_timezone(zone), scope)
+
+
+@app.get('/api/strategy/lead-fade/volatility-paper')
+def lead_fade_volatility_api():
+    return lead_fade_volatility.report()
+
+
+STOCK_PAGES = {'overview':'股票研究（总览）', **stocks_lab.LABELS,
+               'NVDA':'NVDA · 英伟达','paper':'Paper（模拟盘跟踪）', 'rules':'规则', 'settings':'股票设置'}
+STOCK_SORT = {'exit_date':'退出日期','entry_date':'入场日期','symbol':'代码','pnl':'净盈亏','notional':'投入'}
+STOCK_CSV = ('variant','symbol','entry_signal','entry_date','exit_signal','exit_date','entry','exit',
+             'notional','pnl','sec','taf','liquidity_flag','reason','regime')
+
+
+@lru_cache(maxsize=3)
+def stock_report(run):
+    with stocks_data.database() as con:
+        report = stocks_lab.read_report(con, run)
+    if report is None:
+        raise HTTPException(404,'未找到该次回测')
+    return report
+
+
+def stock_trades(report, strategy):
+    return [trade | {'variant': row['spec']['key']} for row in (report or {}).get('results', [])
+            if row['spec']['strategy']==strategy for trade in row.get('trades', [])]
+
+
+class AlpacaPaperKeys(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    key_id: SecretStr = Field(min_length=3, max_length=128)
+    secret_key: SecretStr = Field(min_length=1, max_length=256)
+
+
+def stocks_settings_status(con):
+    error = None
+    try:
+        keys, source = stocks_data.saved_credentials(con, stocks_data.env())
+    except ValueError as exc:
+        keys, source = None, None
+        error = str(exc)
+    return {'configured':keys is not None, 'source':source, 'error':error,
+            'key_preview':('••••'+(keys[0][-4:] if len(keys[0])>4 else '')) if keys else None,
+            'status':stocks_data.state(con,'status','等待配置 Alpaca 纸盘密钥')}
+
+
+@app.get('/stocks/settings', response_class=HTMLResponse)
+def stocks_settings_page(request: Request):
+    signed_in = live_trade.authorized(request)
+    status = None
+    if signed_in:
+        with stocks_data.database() as con:
+            status = stocks_settings_status(con)
+    return templates.TemplateResponse(request, 'stocks_settings.html',
+                                      {'signed_in':signed_in, 'paper_credentials':status})
+
+
+@app.get('/api/stocks/settings')
+def stocks_settings_api(request: Request):
+    live_trade.require_session(request)
+    with stocks_data.database() as con:
+        return stocks_settings_status(con)
+
+
+def verify_and_save_alpaca(submitted):
+    values = {'ALPACA_PAPER_KEY_ID':submitted.key_id.get_secret_value().strip(),
+              'ALPACA_PAPER_SECRET_KEY':submitted.secret_key.get_secret_value().strip()}
+    try:
+        keys = stocks_data.credentials(values)
+        if keys is None:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422,'请输入以 PK 开头的 Alpaca 纸盘 Key ID 和对应的 Secret Key。') from None
+    try:
+        with stocks_data.Alpaca(keys) as client:
+            account_id = client.account.get('id')
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code in (401,403):
+            raise HTTPException(422,'Alpaca 纸盘验证失败，请核对 Key ID 和 Secret Key。') from None
+        raise HTTPException(502,'Alpaca 纸盘暂时无法验证，请稍后重试。') from None
+    except (httpx.HTTPError,ValueError,TypeError,AttributeError):
+        raise HTTPException(502,'Alpaca 纸盘暂时无法验证，请稍后重试。') from None
+    if not isinstance(account_id,str) or not account_id:
+        raise HTTPException(502,'Alpaca 纸盘未返回可验证的账户。')
+    with stocks_data.database() as con:
+        try:
+            stocks_data.save_credentials(con,keys,account_id)
+        except stocks_data.PaperAccountConflict as error:
+            raise HTTPException(409,str(error)) from None
+        return stocks_settings_status(con)
+
+
+@app.put('/api/stocks/settings')
+async def save_stocks_settings(request: Request):
+    live_trade.require_session(request)
+    submitted = await live_trade.input_model(request, AlpacaPaperKeys, '请输入完整的 Alpaca 纸盘凭据。')
+    return await run_in_threadpool(verify_and_save_alpaca,submitted)
+
+
+@app.get('/stocks/NVDA', response_class=HTMLResponse)
+def nvda_page(request: Request):
+    with stocks_data.database() as con:
+        report=stocks_symbol.report(con)
+    trades=sorted(stock_trades(report,'pullback'),key=lambda row:row['exit_date'],reverse=True)
+    return templates.TemplateResponse(request,'stocks_nvda.html',{'report':report,'trades':trades[:30]})
+
+
+@app.get('/api/stocks/NVDA/trades.csv')
+def nvda_csv(run: int = Query(ge=1)):
+    with stocks_data.database() as con:
+        report=stocks_symbol.report(con,run)
+    if report is None:
+        raise HTTPException(404,'未找到该次 NVDA 回测')
+    return stock_csv_response(stock_trades(report,'pullback'),STOCK_CSV,f'NVDA-{run}.csv')
+
+
+@app.get('/stocks', response_class=HTMLResponse)
+@app.get('/stocks/{section}', response_class=HTMLResponse)
+def stocks_page(request: Request, section: str = 'overview', run: int | None = Query(None, ge=1),
+                sort: str = Query('exit_date'), direction: str = Query('desc', pattern='^(asc|desc)$'),
+                page: int = Query(1, ge=1)):
+    if section not in STOCK_PAGES or sort not in STOCK_SORT:
+        raise HTTPException(404, '未找到股票研究页面')
+    private = live_trade.authorized(request) if section=='paper' else False
+    with stocks_data.database() as con:
+        recent = [dict(row) for row in con.execute("""
+            SELECT r.id,r.created,s.day,s.feed FROM runs r JOIN snapshots s ON s.id=r.snapshot
+            ORDER BY r.id DESC LIMIT 20
+        """)]
+        viewed = run if run else (recent[0]['id'] if recent else None)
+        report = stock_report(viewed) if viewed else None
+        status = stocks_data.state(con,'status','等待服务器配置 Alpaca 纸盘密钥')
+        audit = stocks_lab.read_u2_audit(con,report['snapshot']) if report else None
+        context = {'paper_status':stocks_data.state(con,'paper_status',status),
+                   'paper':stocks_paper.report(con,report) if private else None,
+                   'u2_audit':audit}
+    if private:
+        paper_sort={'symbol':'symbol','entry_date':'signal_at','exit_date':'target_day','notional':'intended','pnl':'pnl'}[sort]
+        rows=context['paper']['rows']
+        known=[row for row in rows if row.get(paper_sort) is not None]
+        unknown=[row for row in rows if row.get(paper_sort) is None]
+        ordered=sorted(known,key=lambda row:row[paper_sort],reverse=direction=='desc')+unknown
+        context['paper']['total']=len(ordered)
+        context['paper']['rows']=ordered[(page-1)*100:page*100]
+    trades=sorted(stock_trades(report,section),key=lambda row:(row[sort],row['entry_date'],row['symbol']),
+                  reverse=direction=='desc')
+    shown=trades[(page-1)*100:page*100]
+    context.update(section=section, titles=STOCK_PAGES, report=report, status=status, recent=recent,
+                   private=private, sort=sort, direction=direction, sort_labels=STOCK_SORT,
+                   page=page, total=len(trades), trades=shown)
+    response=templates.TemplateResponse(request,'stocks.html',context)
+    if section=='paper':
+        response.headers['Cache-Control']='no-store'
+    return response
+
+
+@app.get('/api/stocks/{strategy}/trades.csv')
+def stocks_csv(strategy: str, run: int = Query(ge=1)):
+    if strategy not in stocks_lab.LABELS:
+        raise HTTPException(404,'未找到该次回测')
+    report=stock_report(run)
+    return stock_csv_response(stock_trades(report,strategy),STOCK_CSV,f'{strategy}-{run}.csv')
+
+
+@app.get('/api/stocks/paper/orders.csv')
+def stock_paper_csv(request: Request):
+    live_trade.require_session(request)
+    with stocks_data.database() as con:
+        report=stocks_lab.read_report(con)
+        rows=stocks_paper.report(con,report)['rows']
+    fields=('stream','symbol','side','signal_at','target_day','quantity','intended','expected','filled_at',
+            'fill_qty','fill','actual_slip','slip','slip_flag','liquidity_flag','pnl','status','run')
+    return stock_csv_response(rows,fields,'swing-paper.csv')
+
+
+def stock_csv_response(rows,fields,filename):
+    content=io.StringIO()
+    writer=csv.DictWriter(content,fieldnames=fields,extrasaction='ignore')
+    writer.writeheader()
+    writer.writerows(rows)
+    return Response('\ufeff'+content.getvalue(),media_type='text/csv',
+                    headers={'Content-Disposition':f'attachment; filename="{filename}"','Cache-Control':'no-store'})
+
+
+@app.middleware('http')
+async def protect_trade_responses(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    admin_page = path.startswith('/trade/') or path in ('/stocks/settings', '/stocks/paper')
+    if (path.startswith(('/trade/', '/api/trade/'))
+            or request.url.path in ('/stocks/settings','/api/stocks/settings')):
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Content-Security-Policy'] = "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    if (admin_page and request.method == 'GET' and response.status_code == 200
+            and response.headers.get('content-type', '').startswith('text/html')
+            and request.headers.get('sec-fetch-dest', 'document') == 'document'):
+        live_trade.renew_session(request, response)
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.get('/trade/lead-fade', response_class=HTMLResponse)
+def trade_lead_fade_page(request: Request):
+    return trade_page(request, live_trade.LEAD_FADE)
+
+
+@app.get('/trade/safe-lead-realtime', response_class=HTMLResponse)
+def trade_safe_lead_page(request: Request):
+    return trade_page(request, live_trade.SAFE_LEAD)
+
+
+def trade_page(request, strategy):
+    is_fade = strategy == live_trade.LEAD_FADE
+    filters = live_trade.fade_entry_filter_status()['active'] if is_fade else None
+    return templates.TemplateResponse(request, 'trade_safe_lead.html', {
+        'trade_strategy': strategy,
+        'is_fade': is_fade,
+        'fireworks_seconds': load_settings().fireworks_seconds,
+        'entry_floor_cents': filters['min_ask_cents'] if filters else live_trade.safe_ask_settings()['active_cents'],
+        'entry_window_seconds': filters['window'] if filters else safe_lead.ENTRY_WINDOW_SECONDS,
+    })
+
+
+@app.get('/trade/settings', response_class=HTMLResponse)
+def trade_settings_page(request: Request):
+    return trade_settings_template(request)
+
+
+@app.get('/trade/safe-lead-realtime/settings', response_class=HTMLResponse)
+def trade_safe_lead_settings_page(request: Request):
+    return trade_settings_template(request, strategy=live_trade.SAFE_LEAD)
+
+
+@app.get('/trade/lead-fade/settings', response_class=HTMLResponse)
+def trade_lead_fade_settings_page(request: Request):
+    return trade_settings_template(request, strategy=live_trade.LEAD_FADE)
+
+
+@app.get('/trade/lead-fade/log', response_class=HTMLResponse)
+def trade_lead_fade_log_page(request: Request):
+    return trade_latency_page(request, live_trade.LEAD_FADE, 'Lead Fade')
+
+
+@app.get('/trade/safe-lead-realtime/log', response_class=HTMLResponse)
+def trade_safe_lead_log_page(request: Request):
+    return trade_latency_page(request, live_trade.SAFE_LEAD, 'Safe Lead')
+
+
+def trade_latency_page(request: Request, strategy, title):
+    return templates.TemplateResponse(request, 'lead_fade_log.html', {
+        'trade_authenticated': live_trade.authorized(request),
+        'trade_strategy': strategy,
+        'trade_title': title,
+    })
+
+
+@app.get('/trade/lead-fade/paper-gap-convergence', response_class=HTMLResponse)
+def trade_lead_fade_convergence_page(request: Request):
+    return templates.TemplateResponse(request, 'lead_fade_convergence.html', {'paper_trade_page': True})
+
+
+@app.get('/api/trade/lead-fade/paper-gap-convergence')
+def trade_lead_fade_convergence_api():
+    return lead_fade_convergence.report()
+
+
+def trade_settings_template(request: Request, *, strategy: live_trade.Strategy | None = None):
+    return templates.TemplateResponse(request, 'trade_settings.html', {
+        'trade_authenticated': live_trade.authorized(request),
+        'strategy': strategy,
+        'fade_settings': strategy == live_trade.LEAD_FADE,
+    })
+
+
+@app.get('/api/strategy/safe-lead-realtime')
+def safe_lead_realtime_api(offset: int = Query(0, ge=0), limit: int = Query(500, ge=1, le=500),
+                           zone: str = Query('UTC', max_length=80)):
+    return safe_lead_realtime.report(offset, limit, report_timezone(zone))
+
+
+@app.get('/api/strategy/safe-lead-realtime/book')
+def safe_lead_realtime_book_api(spot: bool = False):
+    return early_longshot.btc_round_chart(book_only=True, include_spot=spot)
+
+
+@app.get('/api/strategy/safe-lead-realtime/divergences')
+def safe_lead_realtime_divergences_api(offset: int = Query(0, ge=0), limit: int = Query(500, ge=1, le=500)):
+    return safe_lead_realtime.divergence_page(offset, limit)
+
+
+@app.get('/api/strategy/safe-lead')
+def safe_lead_api(variant: str = Query('all', pattern='^(all|taker|maker|baseline_85|baseline_90|baseline_95|baseline_98)$'),
+                  sizing: str = Query('flat', pattern='^(flat|kelly)$'),
+                  offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
+                  sort: str = Query('recent', pattern='^(recent|roi)$'), timezone_name: str = 'UTC'):
+    return safe_lead_collector.get_report(variant, sizing, offset, limit, sort, report_timezone(timezone_name))
+
+
+def longshot_scope(scope):
+    streams = {f'{asset}-{period}' for asset in early_longshot.ASSETS for period in early_longshot.PERIODS}
+    if scope != 'all' and scope not in streams:
+        raise HTTPException(422, '无效的资产或周期')
+    return scope
+
+
+@app.get('/api/strategy/early-longshot')
+def early_longshot_api(scope: str = 'all', view: str = Query('bands', pattern='^(bands|first)$'),
+                       offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
+                       day: str | None = Query(None, pattern=r'^\d{4}-\d{2}-\d{2}$'), timezone_name: str = 'UTC'):
+    data = early_longshot.report(longshot_scope(scope), view, offset, limit, day, report_timezone(timezone_name))
+    if data is None:
+        raise HTTPException(404, '该日期暂无日报')
+    return data
+
+
+@app.get('/api/strategy/early-longshot/flagged')
+def early_longshot_flagged(scope: str = 'all', offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
+    return early_longshot.flagged_markets(longshot_scope(scope), offset, limit)
+
+
+@app.get('/api/strategy/early-longshot/btc-round')
+def early_longshot_btc_round():
+    chart = early_longshot.btc_round_chart()
+    chart['target_price'] = cheap_side.recorded_target_price(chart['opened'])
+    return chart
+
+
+@app.get('/api/strategy/early-longshot/market/{market_id}')
+def early_longshot_market(market_id: int):
+    market = early_longshot.market_rules(str(market_id))
+    if market is None:
+        raise HTTPException(404, '该市场尚无记录')
+    return market
+
+
 @app.get('/strategy/cheap-side-early-entry/scalp', response_class=HTMLResponse)
 def scalp_page(request: Request):
     return templates.TemplateResponse(request, 'scalp.html', {})
@@ -291,8 +738,8 @@ def sandwich_arbitrage_page(request: Request):
 
 
 @app.get('/api/strategy/sandwich-arbitrage')
-def sandwich_arbitrage_api():
-    return sandwich_arbitrage.scan()
+def sandwich_arbitrage_api(timezone_name: str = 'UTC'):
+    return sandwich_arbitrage.scan(report_timezone(timezone_name))
 
 
 @app.get('/strategy/two-sided-maker', response_class=HTMLResponse)
@@ -387,16 +834,34 @@ def cheap_side_api(cheap_limit: float = Query(0.02, ge=0.005, le=0.10),
                    lock_threshold: float = Query(0.97, ge=0.5, le=1),
                    fee_per_share: float = Query(0, ge=0, le=0.10),
                    timezone_name: str = 'UTC'):
-    try:
-        ZoneInfo(timezone_name)
-    except (ZoneInfoNotFoundError, ValueError):
-        raise HTTPException(422, '无效时区')
-    return {'collector': cheap_side.snapshot(limit=12),
-            'analysis': cheap_side.analyze(cheap_limit, early_seconds, lock_threshold, fee_per_share, timezone_name)}
+    report_timezone(timezone_name)
+    since = cheap_side_retest_start() or 0
+    collector = cheap_side.snapshot(limit=12, since=since)
+    if collector_service.running_pid() is not None:
+        collector['state']['running'] = True
+    return {'collector': collector,
+            'analysis': cheap_side.analyze(cheap_limit, early_seconds, lock_threshold, fee_per_share, timezone_name, since)}
 
 
 @app.get('/api/strategy/cheap-side-early-entry/compare')
 def cheap_side_compare_api(early_seconds: int = Query(120, ge=30, le=240),
                            lock_threshold: float = Query(0.97, ge=0.5, le=1),
                            fee_per_share: float = Query(0, ge=0, le=0.10)):
-    return cheap_side.compare_levels(early_seconds, lock_threshold, fee_per_share)
+    return cheap_side.compare_levels(early_seconds, lock_threshold, fee_per_share, cheap_side_retest_start() or 0)
+
+
+@app.get('/api/strategy/cheap-side-early-entry/spot')
+@app.get('/api/process/browser-capture/firefox')
+def firefox_spot_api(opened_ms: int | None = Query(None, ge=0), cursor: int = Query(0, ge=0)):
+    return browser_capture.live_firefox(opened_ms, cursor)
+
+
+@app.get('/api/process/browser-capture/opening/{slug}')
+def browser_opening_target(slug: str):
+    match = re.fullmatch(r'btc-updown-5m-(\d{10})', slug)
+    if not match or int(match[1]) % early_longshot.PERIODS['5m']:
+        raise HTTPException(422, '无效的 BTC 五分钟市场。')
+    with safe_lead_collector.database() as con:
+        row = con.execute('SELECT opening FROM boundaries WHERE opened=? ORDER BY open_seen DESC LIMIT 1',
+                          (int(match[1]),)).fetchone()
+    return {'slug': slug, 'official_target': row['opening'] if row else None}

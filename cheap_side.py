@@ -6,11 +6,16 @@ import sqlite3
 from statistics import median
 import threading
 import time
+from contextlib import closing, contextmanager, nullcontext
+from functools import lru_cache
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
+
+import app_store
+import browser_capture
 
 ROOT = Path(__file__).parent
 DB = ROOT / 'data' / 'cheap_side.sqlite3'
@@ -61,6 +66,19 @@ def target_price(period_start, horizon='5m'):
     return price
 
 
+def recorded_target_price(period_start, horizon='5m'):
+    """Read the opening target already recorded by the collector."""
+    try:
+        with read_db() as con:
+            row = con.execute('''
+                SELECT k_price FROM rounds WHERE horizon=? AND period_start=?
+                  AND k_source LIKE 'polymarket crypto-price openPrice%'
+            ''', (horizon, period_start)).fetchone()
+    except (sqlite3.OperationalError, app_store.AppStoreError):
+        return None
+    return row[0] if row else None
+
+
 def resolved_winner(market_id):
     """Return Up/Down only after Gamma marks the market closed at 1/0."""
     now = time.monotonic()
@@ -98,9 +116,7 @@ TICK_SCHEMA = '''CREATE TABLE IF NOT EXISTS {table} (
     )'''
 
 
-def db():
-    DB.parent.mkdir(exist_ok=True)
-    con = sqlite3.connect(DB, timeout=10)
+def initialize_db(con):
     con.execute('PRAGMA journal_mode=WAL')
     for config in HORIZONS.values():
         table = config['table']
@@ -117,7 +133,29 @@ def db():
         resolution_source TEXT, rules_ok INTEGER, winner TEXT,
         PRIMARY KEY (horizon, period_start)
     )''')
-    return con
+
+
+@contextmanager
+def db():
+    if app_store.configured_url():
+        with closing(app_store.connect('cheap')) as con, con:
+            yield con
+        return
+    DB.parent.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(DB, timeout=10)) as con, con:
+        initialize_db(con)
+        yield con
+
+
+@contextmanager
+def read_db():
+    if app_store.configured_url():
+        with db() as con:
+            yield con
+    else:
+        with closing(sqlite3.connect(f'{DB.as_uri()}?mode=ro', uri=True, timeout=2)) as con:
+            con.row_factory = sqlite3.Row
+            yield con
 
 
 def rules_check(market):
@@ -132,10 +170,10 @@ def record_round(horizon, period_start, market, price, backfilled=False):
     with db() as con:
         con.execute('''INSERT INTO rounds (horizon, period_start, market_id, k_price, k_source,
             k_recorded_ms, backfilled, resolution_source, rules_ok) VALUES (?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(horizon, period_start) DO UPDATE SET k_price=COALESCE(k_price, excluded.k_price),
-            k_source=COALESCE(k_source, excluded.k_source), k_recorded_ms=COALESCE(k_recorded_ms, excluded.k_recorded_ms),
-            resolution_source=COALESCE(resolution_source, excluded.resolution_source),
-            rules_ok=COALESCE(rules_ok, excluded.rules_ok)''',
+            ON CONFLICT(horizon, period_start) DO UPDATE SET k_price=COALESCE(rounds.k_price, excluded.k_price),
+            k_source=COALESCE(rounds.k_source, excluded.k_source), k_recorded_ms=COALESCE(rounds.k_recorded_ms, excluded.k_recorded_ms),
+            resolution_source=COALESCE(rounds.resolution_source, excluded.resolution_source),
+            rules_ok=COALESCE(rounds.rules_ok, excluded.rules_ok)''',
             (horizon, period_start, market['id'], price,
              'polymarket crypto-price openPrice' + (' (backfill)' if backfilled else ''),
              int(time.time() * 1000), int(backfilled), source, ok))
@@ -234,7 +272,8 @@ def loop(horizon='5m'):
 
 
 def start():
-    db().close()
+    with db():
+        pass
     _stop.clear()
     for horizon in HORIZONS:
         thread = _threads.get(horizon)
@@ -250,18 +289,19 @@ def stop():
         thread.join(timeout=2)
 
 
-def snapshot(limit=100):
+def snapshot(limit=100, since=0):
     period_start = int(time.time()) // 300 * 300
     window_start_ms = period_start * 1000
     window_end_ms = (period_start + 300) * 1000
     with db() as con:
         con.row_factory = sqlite3.Row
-        rows = [dict(row) for row in con.execute('SELECT * FROM ticks ORDER BY observed_ms DESC LIMIT ?', (limit,))]
-        count = con.execute('SELECT COUNT(*) FROM ticks').fetchone()[0]
-        periods = con.execute('SELECT COUNT(DISTINCT period_start) FROM ticks').fetchone()[0]
+        rows = [dict(row) for row in con.execute(
+            'SELECT * FROM ticks WHERE period_start>=? ORDER BY observed_ms DESC LIMIT ?', (since, limit))]
+        count, periods = con.execute('SELECT COUNT(*), COUNT(DISTINCT period_start) FROM ticks WHERE period_start>=?',
+                                     (since,)).fetchone()
         series = [dict(row) for row in con.execute('''SELECT observed_ms, period_start, up_ask, down_ask, btc_spot
-            FROM ticks WHERE period_start=? AND observed_ms >= ? AND observed_ms < ? ORDER BY observed_ms''',
-            (period_start, window_start_ms, window_end_ms))]
+            FROM ticks WHERE period_start=? AND period_start>=? AND observed_ms >= ? AND observed_ms < ?
+            ORDER BY observed_ms''', (period_start, since, window_start_ms, window_end_ms))]
     return {'state': STATE.copy(), 'samples': count, 'markets': periods,
             'latest': rows[0] if rows else None, 'ticks': rows, 'series': series,
             'series_window_start_ms': window_start_ms, 'series_window_end_ms': window_end_ms,
@@ -269,17 +309,54 @@ def snapshot(limit=100):
             'target_source': 'Polymarket Chainlink opening price'}
 
 
-def analyze(cheap_limit=0.02, early_seconds=120, lock_threshold=0.97, fee_per_share=0.0, timezone_name='UTC'):
+def firefox_trigger_quote(con, clients, period, trigger):
+    quotes = browser_capture.firefox_quotes(
+        con, clients, period * 1000, trigger - browser_capture.FIREFOX_FRESH_MS, trigger)
+    sample = next((row for row in reversed(quotes) if row['target_price'] is not None), None)
+    return None if sample is None else dict(sample, distance=round(sample['price'] - sample['target_price'], 2))
+
+
+def firefox_context(studies):
+    with browser_capture.database() as con:
+        con.execute('BEGIN')
+        clients = browser_capture.firefox_clients(con)
+        for study in studies:
+            study['firefox'] = firefox_trigger_quote(con, clients, study['period_start'], study['trigger_ms'])
+
+
+def firefox_breakdown(studies, near_limit=25):
+    groups = {'near': [], 'far': [], 'missing': []}
+    for study in studies:
+        quote = study['firefox']
+        key = 'missing' if quote is None else 'near' if abs(quote['distance']) <= near_limit else 'far'
+        groups[key].append(study)
+    rows = []
+    for label, group in groups.items():
+        complete = [study for study in group if study['complete']]
+        locked = sum(study['lock_ms'] is not None for study in complete)
+        settled = [study['paper_pnl'] for study in complete if study['paper_pnl'] is not None]
+        rows.append({'group': label, 'triggers': len(group), 'complete': len(complete), 'locked': locked,
+                     'lock_rate': round(100 * locked / len(complete), 1) if complete else None,
+                     'settled': len(settled), 'net_pnl': round(sum(settled), 4) if settled else None})
+    return {'near_limit': near_limit, 'groups': rows}
+
+
+def analyze(cheap_limit=0.02, early_seconds=120, lock_threshold=0.97, fee_per_share=0.0, timezone_name='UTC',
+            since=0):
     """One first qualifying trigger per market; use later observations only."""
     with db() as con:
         con.row_factory = sqlite3.Row
-        observed_markets = con.execute('SELECT COUNT(DISTINCT period_start) FROM ticks').fetchone()[0]
+        observed_markets = con.execute('SELECT COUNT(DISTINCT period_start) FROM ticks WHERE period_start>=?',
+                                       (since,)).fetchone()[0]
         periods = [row[0] for row in con.execute('''SELECT DISTINCT period_start FROM ticks
-            WHERE observed_ms BETWEEN period_start * 1000 AND (period_start + ?) * 1000
+            WHERE period_start>=? AND observed_ms BETWEEN period_start * 1000 AND (period_start + ?) * 1000
               AND ((up_ask <= ? AND up_size > 0) OR (down_ask <= ? AND down_size > 0))
-            ORDER BY period_start''', (early_seconds, cheap_limit, cheap_limit))]
+            ORDER BY period_start''', (since, early_seconds, cheap_limit, cheap_limit))]
         grouped = {period: con.execute('SELECT * FROM ticks WHERE period_start=? ORDER BY observed_ms', (period,)).fetchall()
                    for period in periods}
+        winners = {row['market_id']: row['winner'] for row in con.execute("""
+            SELECT market_id, winner FROM rounds WHERE horizon='5m' AND period_start>=? AND winner IN ('Up', 'Down')
+        """, (since,))}
     studies = []
     for period, ticks in grouped.items():
         trigger = None
@@ -305,6 +382,13 @@ def analyze(cheap_limit=0.02, early_seconds=120, lock_threshold=0.97, fee_per_sh
         elapsed = row['observed_ms'] / 1000 - period
         bucket = 'A (>4分钟)' if elapsed < 60 else 'B (3–4分钟)' if elapsed <= 120 else 'C/D (较晚)'
         opening_spot = next((r['btc_spot'] for r in ticks if r['btc_spot']), None)
+        complete = time.time() >= period + 300
+        winner = winners.get(row['market_id']) if complete else None
+        paper_pnl = None
+        if winner and cheap_price > 0:
+            paper_pnl = one_dollar_position(
+                cheap_price, cheap_size, lock[f'{opposite}_ask'] if lock else None,
+                lock[f'{opposite}_size'] if lock else None, fee_per_share, side, winner)['one_dollar_pnl']
         studies.append({
             'period_start': period, 'market_id': row['market_id'], 'side': side,
             'trigger_ms': row['observed_ms'], 'elapsed_seconds': round(elapsed, 1),
@@ -316,8 +400,15 @@ def analyze(cheap_limit=0.02, early_seconds=120, lock_threshold=0.97, fee_per_sh
             'lock_ms': lock['observed_ms'] if lock else None,
             'locked_shares': round(locked_shares, 2),
             'locked_profit': round(locked_profit, 2) if locked_profit is not None else None,
-            'complete': time.time() >= period + 300,
+            'complete': complete, 'paper_pnl': paper_pnl,
         })
+    if studies:
+        firefox_context(studies)
+    excluded = 0
+    if since:
+        matched = [study for study in studies if study['firefox'] is not None]
+        excluded = len(studies) - len(matched)
+        studies = matched
     complete = [s for s in studies if s['complete']]
     locked = [s for s in complete if s['lock_ms']]
     by_bucket = []
@@ -345,19 +436,24 @@ def analyze(cheap_limit=0.02, early_seconds=120, lock_threshold=0.97, fee_per_sh
             'average_fillable_size': round(sum(s['cheap_size'] for s in studies) / len(studies), 2) if studies else None,
             'average_locked_profit_per_share': round(sum(s['locked_profit'] / s['locked_shares'] for s in locked if s['locked_shares']) / len(locked), 4) if locked else None,
             'locked_profit_total': round(sum(s['locked_profit'] for s in locked), 2),
+            'retest_start': since or None, 'firefox_excluded': excluded,
+            'firefox_breakdown': firefox_breakdown(studies),
             'by_bucket': by_bucket, 'by_day': sorted(by_day.values(), key=lambda x: x['day'], reverse=True)[:14],
             'report_timezone': timezone_name,
             'studies': studies[-30:][::-1]}
 
 
-def compare_levels(early_seconds=120, lock_threshold=0.97, fee_per_share=0.0):
+def compare_levels(early_seconds=120, lock_threshold=0.97, fee_per_share=0.0, since=0):
     """Compare ask-touch signals on complete, well-covered five-minute rounds.
 
     A touch is not evidence that a hypothetical maker bid filled.
     """
     with db() as con:
         con.row_factory = sqlite3.Row
-        rows = con.execute('SELECT period_start, market_id, observed_ms, up_ask, up_size, down_ask, down_size FROM ticks ORDER BY period_start, observed_ms').fetchall()
+        rows = con.execute("""
+            SELECT period_start, market_id, observed_ms, up_ask, up_size, down_ask, down_size
+            FROM ticks WHERE period_start>=? ORDER BY period_start, observed_ms
+        """, (since,)).fetchall()
     grouped = {}
     for row in rows:
         grouped.setdefault(row['period_start'], []).append(row)
@@ -375,8 +471,6 @@ def compare_levels(early_seconds=120, lock_threshold=0.97, fee_per_share=0.0):
         if len({r['observed_ms'] // 1000 for r in early}) < early_seconds * 0.8:
             continue
         eligible[period] = ticks
-    results = summarize_levels(eligible, early_seconds, lock_threshold, fee_per_share,
-                               (0.02, 0.03, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50))
     windows = (30, 60, 120)
     shared = {}
     for period, ticks in grouped.items():
@@ -388,22 +482,52 @@ def compare_levels(early_seconds=120, lock_threshold=0.97, fee_per_share=0.0):
             sum(second < window for second in seconds) >= 0.8 * window for window in windows
         ):
             shared[period] = ticks
-    window_comparison = [
-        dict(result, early_seconds=window)
-        for window in windows
-        for result in summarize_levels(shared, window, lock_threshold, fee_per_share, (0.05, 0.10))
-    ]
+    with browser_capture.database() if since else nullcontext() as capture:
+        clients = ()
+        if capture is not None:
+            capture.execute('BEGIN')
+            clients = browser_capture.firefox_clients(capture)
+
+        @lru_cache(maxsize=None)
+        def firefox_match(period, trigger):
+            return firefox_trigger_quote(capture, clients, period, trigger) is not None
+
+        lookup = firefox_match if since else None
+        results = summarize_levels(eligible, early_seconds, lock_threshold, fee_per_share,
+                                   (0.02, 0.03, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50), lookup)
+        window_comparison = [
+            dict(result, early_seconds=window)
+            for window in windows
+            for result in summarize_levels(shared, window, lock_threshold, fee_per_share, (0.05, 0.10), lookup)
+        ]
     return {'early_seconds': early_seconds, 'lock_threshold': lock_threshold,
+            'retest_start': since or None,
             'fee_per_share': fee_per_share, 'coverage_rule': 'first <= 5s, last >= 295s, >=80% early seconds',
             'eligible_markets': len(eligible), 'total_observed_markets': len(grouped), 'levels': results,
             'window_comparison': window_comparison,
             'fill_status': 'unknown: maker queue and actual fills are not observed'}
 
 
-def summarize_levels(eligible, early_seconds, lock_threshold, fee_per_share, levels):
+def one_dollar_position(price, depth, lock_price, lock_depth, fee_per_share, side, winner):
+    # One dollar of first-leg notional. Fees and a hedge are additional costs.
+    cheap_shares = min(1 / price, depth)
+    opposite_shares = min(cheap_shares, lock_depth) if lock_price is not None else 0
+    first_cost = cheap_shares * (price + fee_per_share)
+    hedge_cost = opposite_shares * (lock_price + fee_per_share) if opposite_shares else 0
+    pnl = None
+    if winner:
+        payout = cheap_shares if winner.lower() == side else opposite_shares
+        pnl = round(payout - first_cost - hedge_cost, 4)
+    return {'one_dollar_cheap_shares': round(cheap_shares, 4), 'one_dollar_first_cost': round(first_cost, 4),
+            'one_dollar_hedge_cost': round(hedge_cost, 4), 'one_dollar_total_cost': round(first_cost + hedge_cost, 4),
+            'one_dollar_pnl': pnl, 'paper_pnl_per_share': round(pnl / cheap_shares, 4) if pnl is not None else None}
+
+
+def summarize_levels(eligible, early_seconds, lock_threshold, fee_per_share, levels, firefox_match=None):
     results = []
     for level in levels:
         touches = []
+        excluded = 0
         for period, ticks in eligible.items():
             hit = None
             for tick in ticks:
@@ -419,6 +543,9 @@ def summarize_levels(eligible, early_seconds, lock_threshold, fee_per_share, lev
             if hit is None:
                 continue
             tick, side, price, size = hit
+            if firefox_match is not None and not firefox_match(period, tick['observed_ms']):
+                excluded += 1
+                continue
             opposite = 'down' if side == 'up' else 'up'
             lock = next((later for later in ticks if later['observed_ms'] > tick['observed_ms']
                          and later[f'{opposite}_ask'] is not None and later[f'{opposite}_size'] is not None
@@ -433,24 +560,12 @@ def summarize_levels(eligible, early_seconds, lock_threshold, fee_per_share, lev
         for touch in touches:
             winner = resolved_winner(touch['market_id'])
             touch['winner'] = winner
-            # Spend at most $1 on the first leg, constrained by displayed ask size.
-            cheap_shares = min(1 / touch['price'], touch['ask_size'])
-            opposite_shares = min(cheap_shares, touch['lock_ask_size']) if touch['lock_price'] is not None else 0
-            first_cost = cheap_shares * (touch['price'] + fee_per_share)
-            hedge_cost = opposite_shares * (touch['lock_price'] + fee_per_share) if opposite_shares else 0
-            touch['one_dollar_cheap_shares'] = round(cheap_shares, 4)
-            touch['one_dollar_first_cost'] = round(first_cost, 4)
-            touch['one_dollar_hedge_cost'] = round(hedge_cost, 4)
-            touch['one_dollar_total_cost'] = round(first_cost + hedge_cost, 4)
-            if winner:
-                payout = cheap_shares if winner.lower() == touch['side'] else opposite_shares
-                touch['one_dollar_pnl'] = round(payout - first_cost - hedge_cost, 4)
-                touch['paper_pnl_per_share'] = round(touch['one_dollar_pnl'] / cheap_shares, 4)
-            else:
-                touch['paper_pnl_per_share'] = None
-                touch['one_dollar_pnl'] = None
+            touch.update(one_dollar_position(touch['price'], touch['ask_size'],
+                                            touch['lock_price'], touch['lock_ask_size'],
+                                            fee_per_share, touch['side'], winner))
         settled = [touch for touch in touches if touch['paper_pnl_per_share'] is not None]
         results.append({'price': level, 'observed_markets': len(eligible), 'touches': len(touches),
+                        'firefox_excluded': excluded,
                         'touch_rate': round(len(touches) / len(eligible) * 100, 1) if eligible else None,
                         'median_touch_seconds': round(median(t['elapsed_seconds'] for t in touches), 1) if touches else None,
                         'later_lock_quotes': locked,

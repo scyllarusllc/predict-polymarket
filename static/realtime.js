@@ -39,10 +39,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await response.json();
       end = data.period_end;
       board.replaceChildren(...data.markets.map(card));
-      const start = new Date(data.period_start * 1000);
-      const finish = new Date(data.period_end * 1000);
-      document.getElementById('round-time').textContent = `${start.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})} – ${finish.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}（本地时间）`;
-      document.getElementById('updated-at').textContent = new Date(data.updated_at).toLocaleTimeString();
+      const start = data.period_start * 1000;
+      const finish = data.period_end * 1000;
+      document.getElementById('round-time').textContent = `${SiteTime.minute(start)} – ${SiteTime.minute(finish)}（${SiteTime.zone}）`;
+      document.getElementById('updated-at').textContent = SiteTime.source(data.updated_at, SiteTime.clock);
       status.textContent = '';
       tick();
     } catch {

@@ -1,1 +1,113 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{% block title %}市场总览{% endblock %} · Predict Polymarket</title>{% block head %}{% endblock %}<meta name="ui-version" content="{{ ui_version() }}"><link rel="stylesheet" href="/static/style.css"><script defer src="/static/auto-refresh.js"></script></head><body><header class="top"><a class="brand" href="/"><span class="brand-icon">P</span><span>PREDICT <small>POLYMARKET</small></span></a><div class="top-right"><a class="study-nav-link" href="/strategy/cheap-side-early-entry">策略研究 ↗</a><a class="study-nav-link" href="/strategy/fair-value">公允值模型 ↗</a><a class="study-nav-link" href="/strategy/follow-early-market">35秒跟随 ↗</a><a class="study-nav-link" href="/strategy/sandwich-arbitrage">跨周期夹心 ↗</a><a class="study-nav-link" href="/strategy/two-sided-maker">双边挂单 ↗</a><a class="study-nav-link" href="/strategy/strike-ladder">行权价阶梯 ↗</a><a class="study-nav-link" href="/strategy/traditional-market-comparison">传统市场 ↗</a><a class="study-nav-link" href="/strategy/rules-arbitrage">规则审阅 ↗</a><a class="study-nav-link" href="/process">进程 ↗</a><a class="study-nav-link" href="/settings">设置 ⚙</a><span class="live-dot"></span> PUBLIC MARKET DATA <span class="read-only">只读模式</span></div></header><main>{% block content %}{% endblock %}</main><div id="update-toast" class="update-toast" role="status" aria-live="polite" hidden><span class="update-toast-icon">↻</span><span>页面已更新，<span id="update-countdown">10</span> 秒后刷新</span></div><footer>数据：Polymarket Gamma API · 价格换算的概率不等于独立预测 · 无交易功能</footer></body></html>
+{% macro nav_link(href, label, active) -%}
+  <a class="site-nav-link" href="{{ href }}"{% if active %} aria-current="page"{% endif %}>{{ label }}</a>
+{%- endmacro %}
+{% set path = request.url.path %}
+{% set live_trade_page = path.startswith('/trade/') and not paper_trade_page %}
+{% set stocks_page = path == '/stocks' or path.startswith('/stocks/') %}
+{% set realtime = request.query_params.get('category') == 'realtime' %}
+{% set strategies = [
+  ('/strategy/cheap-side-early-entry', '低价侧早进场'),
+  ('/strategy/early-longshot', 'Early Longshot'),
+  ('/strategy/safe-lead', 'Safe Lead'),
+  ('/strategy/safe-lead-realtime', 'Safe Lead Realtime'),
+  ('/strategy/lead-fade', 'Lead Fade · 领先反手'),
+  ('/strategy/cheap-side-early-entry/scalp', '止盈短线回放'),
+  ('/strategy/fair-value', '公允值模型'),
+  ('/strategy/follow-early-market', '35 秒跟随'),
+  ('/strategy/sandwich-arbitrage', '跨周期夹心'),
+  ('/strategy/two-sided-maker', '双边挂单'),
+  ('/strategy/strike-ladder', '行权价阶梯'),
+  ('/strategy/traditional-market-comparison', '传统市场对照'),
+  ('/strategy/rules-arbitrage', '规则审阅')
+] %}
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}市场总览{% endblock %} · Predict Polymarket</title>
+  {% set version = ui_version() %}
+  <meta name="ui-version" content="{{ version }}">
+  <meta name="site-timezone" content="{{ settings.timezone if settings is defined else site_timezone() if site_timezone is defined else 'browser' }}">
+  <link rel="stylesheet" href="/static/style.css?v={{ version }}">
+  <script defer src="/static/site-time.js?v={{ version }}"></script>
+  <script defer src="/static/site-navigation.js?v={{ version }}"></script>
+  <script defer src="/static/auto-refresh.js?v={{ version }}"></script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <div class="site-shell">
+    <aside class="site-sidebar" id="site-sidebar">
+      <div class="site-sidebar-head">
+        <a class="brand" href="/">
+          <span class="brand-icon" aria-hidden="true">P</span>
+          <span>PREDICT <small>POLYMARKET</small></span>
+        </a>
+        <button class="site-sidebar-close" type="button" aria-label="关闭导航"><span aria-hidden="true">×</span></button>
+      </div>
+      <nav class="site-nav" aria-label="全站导航">
+        <div class="site-nav-group site-nav-pinned" hidden>
+          <h2>已固定</h2>
+          <div class="site-nav-pinned-links"></div>
+        </div>
+        <div class="site-nav-group">
+          <h2>市场</h2>
+          {{ nav_link('/', '市场总览', path == '/' and not realtime or path.startswith('/market/')) }}
+          {{ nav_link('/?category=realtime', '实时市场', path == '/' and realtime) }}
+        </div>
+        <div class="site-nav-group site-strategies">
+          <h2>策略研究</h2>
+          <div class="site-strategy-links">
+            {% for href, label in strategies %}{{ nav_link(href, label, path == href) }}{% endfor %}
+          </div>
+        </div>
+        <div class="site-nav-group">
+          <h2>股票研究</h2>
+          {{ nav_link('/stocks', '股票研究总览', path == '/stocks') }}
+          {{ nav_link('/stocks/pullback', 'Pullback · 趋势回调', path == '/stocks/pullback') }}
+          {{ nav_link('/stocks/rotation', 'Rotation · 动量轮动', path == '/stocks/rotation') }}
+          {{ nav_link('/stocks/breakout', 'Breakout · 放量突破', path == '/stocks/breakout') }}
+          {{ nav_link('/stocks/NVDA', 'NVDA · 英伟达', path == '/stocks/NVDA') }}
+          {{ nav_link('/stocks/paper', 'Paper · 模拟盘跟踪', path == '/stocks/paper') }}
+          {{ nav_link('/stocks/rules', '股票交易规则', path == '/stocks/rules') }}
+          {{ nav_link('/stocks/settings', '股票设置', path == '/stocks/settings') }}
+        </div>
+        <div class="site-nav-group">
+          <h2>实盘交易</h2>
+          {{ nav_link('/trade/safe-lead-realtime', 'Safe Lead 实盘', path == '/trade/safe-lead-realtime') }}
+          {{ nav_link('/trade/safe-lead-realtime/settings', 'Safe Lead 设置', path == '/trade/safe-lead-realtime/settings') }}
+          {{ nav_link('/trade/lead-fade', 'Lead Fade 实盘', path == '/trade/lead-fade') }}
+          {{ nav_link('/trade/lead-fade/log', 'Lead Fade 延迟日志', path == '/trade/lead-fade/log') }}
+          {{ nav_link('/trade/lead-fade/paper-gap-convergence', 'Lead Fade 价差收敛纸测', path == '/trade/lead-fade/paper-gap-convergence') }}
+          {{ nav_link('/trade/lead-fade/settings', 'Lead Fade 设置', path == '/trade/lead-fade/settings') }}
+          {{ nav_link('/trade/settings', '实盘设置', path == '/trade/settings') }}
+        </div>
+        <div class="site-nav-group">
+          <h2>数据与设置</h2>
+          {{ nav_link('/process', '采集进程', path == '/process') }}
+          {{ nav_link('/process/browser-capture', '浏览器采集日志', path == '/process/browser-capture') }}
+          {{ nav_link('/settings', '设置', path == '/settings') }}
+        </div>
+      </nav>
+    </aside>
+    <div class="site-overlay" aria-hidden="true" hidden></div>
+    <div class="site-workspace">
+      <header class="site-toolbar">
+        <button class="site-menu-toggle" type="button" aria-controls="site-sidebar" aria-expanded="false">
+          <span class="site-menu-icon" aria-hidden="true"></span><span class="site-menu-label">导航</span>
+        </button>
+        <div class="site-data-status">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span>{{ 'ALPACA MARKET DATA' if stocks_page else 'PUBLIC MARKET DATA' }}</span>
+          <span class="read-only">{{ '纸盘研究' if stocks_page else '实盘模式' if live_trade_page else '只读模式' }}</span>
+        </div>
+      </header>
+      <main id="site-main">{% block content %}{% endblock %}</main>
+      <footer>{% if stocks_page %}股票行情来自 Alpaca · 回测与 Alpaca 纸盘{% elif live_trade_page %}市场数据来自 Polymarket · 实盘订单通过 Polymarket CLOB 提交{% elif paper_trade_page %}数据来自 Polymarket 与 Coinbase · 仅纸上回放{% else %}数据：Polymarket Gamma API · 价格换算的概率不等于独立预测 · 无交易功能{% endif %}</footer>
+    </div>
+  </div>
+  <div id="update-toast" class="update-toast" role="status" aria-live="polite" hidden>
+    <span class="update-toast-icon">↻</span><span id="update-message">检测到页面更新</span>
+  </div>
+</body>
+</html>

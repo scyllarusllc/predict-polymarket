@@ -76,7 +76,7 @@ document.addEventListener('DOMContentLoaded', () => {
       roundChart.data.datasets[1].data = pts('market');
       roundChart.data.datasets[2].data = [{x: 0, y: 50}, {x: j.seconds, y: 50}];
       roundChart.update();
-      $('round-chart-note').textContent = `${HNAME[h]}盘 · 开始 ${new Date(j.period_start * 1000).toISOString().slice(5, 16).replace('T', ' ')} UTC · K = $${j.k.toFixed(2)} · 官方结算 ${j.winner}。${MNAME[s.model]}，σ ${s.sigma}s。`;
+      $('round-chart-note').textContent = `${HNAME[h]}盘 · 开始 ${SiteTime.format(j.period_start * 1000)} ${SiteTime.zone} · K = $${j.k.toFixed(2)} · 官方结算 ${j.winner}。${MNAME[s.model]}，σ ${s.sigma}s。`;
     } catch (error) { $('round-chart-note').textContent = `读取失败：${error.message}`; }
   }
   function updateHeroCharts() { updateCalChart(); updateRoundChart(); }
@@ -167,10 +167,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const trades = await r.json();
         out.push(el('h3', `${HNAME[h]}盘 · ${trades.length} 笔`));
-        const [w, b] = table(['市场开始 (UTC)', '侧', '开盘后 s', '剩余 s', '卖价', '卖一挂量', '价差', '模型概率（该侧）', '优势', '结算', '持有', '锁定', '锁定10%']);
+        const [w, b] = table([`市场开始（${SiteTime.zone}）`, '侧', '开盘后 s', '剩余 s', '卖价', '卖一挂量', '价差', '模型概率（该侧）', '优势', '结算', '持有', '锁定', '锁定10%']);
         for (const t of trades) {
           const x = b.insertRow();
-          cell(x, new Date(t.period_start * 1000).toISOString().slice(5, 16).replace('T', ' ')); cell(x, t.side === 'up' ? 'Up' : 'Down');
+          cell(x, SiteTime.format(t.period_start * 1000)); cell(x, t.side === 'up' ? 'Up' : 'Down');
           cell(x, t.elapsed); cell(x, t.remaining); cell(x, t.ask); cell(x, t.ask_size); cell(x, t.spread ?? '—');
           cell(x, t.model_prob); cell(x, money(t.edge)); cell(x, t.won ? '赢' : '输', t.won ? 'compare-positive' : 'compare-negative');
           cell(x, money(t.hold_pnl), sign(t.hold_pnl));

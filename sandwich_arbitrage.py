@@ -136,7 +136,7 @@ def episodes(hits):
              'duration_seconds': len(e['seconds']), 'best': e['best']} for e in result]
 
 
-def scan():
+def scan(display_zone=timezone.utc):
     with cheap_side.db() as con:
         con.row_factory = sqlite3.Row
         tables = {h: [dict(r) for r in con.execute(f'SELECT * FROM {cfg["table"]} ORDER BY observed_ms')]
@@ -241,7 +241,7 @@ def scan():
                                  'duration_seconds': 0, 'best_fillable_sets': 0, 'best_net_profit': 0})
     for report in pair_reports:
         for episode in report['episodes']:
-            date = datetime.fromtimestamp(episode['start_ms'] / 1000, timezone.utc).date().isoformat()
+            date = datetime.fromtimestamp(episode['start_ms'] / 1000, display_zone).date().isoformat()
             d = daily[date]
             d['opportunities'] += 1
             d['duration_seconds'] += episode['duration_seconds']
@@ -249,7 +249,7 @@ def scan():
             d['best_fillable_sets'] = max(d['best_fillable_sets'], best['fillable_sets'])
             d['best_net_profit'] = max(d['best_net_profit'], best['net_profit_fillable'])
     for hit in all_hits:
-        date = datetime.fromtimestamp(hit['observed_ms'] / 1000, timezone.utc).date().isoformat()
+        date = datetime.fromtimestamp(hit['observed_ms'] / 1000, display_zone).date().isoformat()
         daily[date]['riskless_ticks' if hit['riskless'] else 'positive_ev_ticks'] += 1
     return {'checked_pairs': len(candidates), 'verified_pairs': len(pair_reports),
             'flags': flags[-30:][::-1], 'daily': [{'date': day, **stats} for day, stats in sorted(daily.items(), reverse=True)],

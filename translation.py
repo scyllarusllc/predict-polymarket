@@ -1,12 +1,15 @@
-"""Term-aware Simplified Chinese translation with a local SQLite cache."""
+"""Term-aware Simplified Chinese translation with a local cache."""
 from __future__ import annotations
 
 import hashlib
 import json
 import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from urllib.request import Request, urlopen
+
+import app_store
 
 ROOT = Path(__file__).parent
 DATABASE = ROOT / 'data' / 'translations.sqlite3'
@@ -27,6 +30,8 @@ def api_key():
 
 
 def connect():
+    if app_store.configured_url():
+        return app_store.connect('translations')
     DATABASE.parent.mkdir(exist_ok=True)
     db = sqlite3.connect(DATABASE)
     db.execute('CREATE TABLE IF NOT EXISTS translations (key TEXT PRIMARY KEY, source TEXT NOT NULL, translated TEXT NOT NULL, model TEXT NOT NULL)')
@@ -41,7 +46,7 @@ def translate_many(texts: list[str]) -> dict[str, str]:
     texts = list(dict.fromkeys(text.strip() for text in texts if text and text.strip()))
     if not texts:
         return {}
-    with connect() as db:
+    with closing(connect()) as db, db:
         keys = {text: cache_key(text) for text in texts}
         found = {}
         for text, key in keys.items():

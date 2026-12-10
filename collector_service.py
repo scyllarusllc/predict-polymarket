@@ -12,7 +12,12 @@ import threading
 import time
 from pathlib import Path
 
+import chainlink_twap
 import cheap_side
+import early_longshot_collector
+import safe_lead_collector
+import safe_lead_realtime
+import stocks_lab
 
 ROOT = Path(__file__).parent
 LOCK = ROOT / 'data' / 'collector.lock'
@@ -31,7 +36,7 @@ def running_pid():
 
 def ensure_started():
     pid = running_pid()
-    if pid:
+    if pid or os.environ.get('MARKET_COLLECTOR_SYSTEMD') == '1':
         return pid
     LOG.parent.mkdir(exist_ok=True)
     with LOG.open('a') as log:
@@ -86,15 +91,35 @@ def run():
                     except Exception as error:
                         with LOG.open('a') as log:
                             log.write(f'{time.time():.0f} settlement {horizon}: {error}\n')
+                try:
+                    safe_lead_realtime.persist_signal_history()
+                except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
+                    with LOG.open('a') as log:
+                        log.write(f'{time.time():.0f} Safe Lead signal history: {error}\n')
                 stopping.wait(60)
 
         enrichment = threading.Thread(target=enrich_loop, name='settlement-enrichment', daemon=True)
         enrichment.start()
+        longshot = threading.Thread(target=early_longshot_collector.run, args=(stopping,),
+                                    name='early-longshot', daemon=True)
+        longshot.start()
+        safe_lead = threading.Thread(target=safe_lead_collector.run, args=(stopping,),
+                                     name='safe-lead', daemon=True)
+        safe_lead.start()
+        chainlink = threading.Thread(target=chainlink_twap.run, args=(stopping,),
+                                     name='chainlink-twap', daemon=True)
+        chainlink.start()
+        stocks = threading.Thread(target=stocks_lab.run, args=(stopping,), name='swing-lab', daemon=True)
+        stocks.start()
         try:
             stopping.wait()
         finally:
             cheap_side.stop()
             enrichment.join(timeout=2)
+            longshot.join(timeout=8)
+            safe_lead.join(timeout=3)
+            chainlink.join(timeout=3)
+            stocks.join(timeout=2)
             PID.unlink(missing_ok=True)
 
 

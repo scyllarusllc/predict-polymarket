@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% block title %}采集进程{% endblock %}
 {% block content %}
+<a class="back" href="/process/browser-capture">浏览器采集日志 ↗</a>
 <section class="study-hero"><div class="eyebrow">READ-ONLY / DATA COLLECTION</div><h1>采集进程</h1><p>BTC 5m、15m、1h 原始盘口与 Coinbase 现价共用一个独立采集进程。策略页只读取这些快照；服务重载时采样继续。</p></section>
 <section class="panel study-section"><h2>进程状态</h2><p id="process-status" class="study-hint">读取中…</p><p class="study-hint">进程由 <code>make dev</code> 自动启动，也可用 <code>make collect</code> 单独启动。若数据超过 30 秒未更新，请检查采集日志。</p></section>
-<section class="panel study-section"><h2>实时数据流</h2><div class="study-table-wrap"><table class="study-table"><thead><tr><th>周期</th><th>状态</th><th>最新样本</th><th>距今</th><th>累计快照</th><th>请求耗时</th></tr></thead><tbody id="streams"></tbody></table></div></section>
+<section class="panel study-section"><h2>实时数据流</h2><div class="study-table-wrap"><table class="study-table"><thead><tr><th>周期</th><th>状态</th><th>最新样本（<span data-site-zone>所选时区</span>）</th><th>距今</th><th>累计快照</th><th>请求耗时</th></tr></thead><tbody id="streams"></tbody></table></div></section>
 <section class="panel study-section"><h2>策略覆盖</h2><p class="study-hint">低价侧、止盈短线、双边挂单和 35 秒跟随读取 5m 快照；公允值模型读取 5m 与 15m；跨周期夹心读取 5m、15m、1h，但目前因结算值不可确认而排除配对。行权价阶梯按所填市场 ID 即时查询，不做连续采样；传统市场对照与规则审阅是手工研究页。</p></section>
 <script>
 async function updateProcess() {
@@ -11,9 +12,12 @@ async function updateProcess() {
     const r = await fetch('/api/process', {cache: 'no-store'});
     const data = await r.json();
     document.getElementById('process-status').textContent = data.running ? `运行中 · PID ${data.pid} · 日志 ${data.log_path}` : `未运行 · 日志 ${data.log_path}`;
-    document.getElementById('streams').innerHTML = data.streams.map(s => `<tr><td>${s.horizon}</td><td style="color:${s.healthy ? '#43d98a' : '#fa6d6d'}">${s.healthy ? '正常' : '停滞'}</td><td>${s.latest_ms ? new Date(s.latest_ms).toLocaleString() : '—'}</td><td>${s.age_seconds == null ? '—' : s.age_seconds + ' 秒'}</td><td>${s.samples}</td><td>${s.latency_ms == null ? '—' : s.latency_ms + ' ms'}</td></tr>`).join('');
+    document.getElementById('streams').innerHTML = data.streams.map(s => `<tr><td>${s.horizon}</td><td style="color:${s.healthy ? '#43d98a' : '#fa6d6d'}">${s.healthy ? '正常' : '停滞'}</td><td>${s.latest_ms ? SiteTime.format(s.latest_ms) : '—'}</td><td>${s.age_seconds == null ? '—' : s.age_seconds + ' 秒'}</td><td>${s.samples}</td><td>${s.latency_ms == null ? '—' : s.latency_ms + ' ms'}</td></tr>`).join('');
   } catch (e) { document.getElementById('process-status').textContent = '状态请求失败：' + e.message; }
 }
-updateProcess(); setInterval(updateProcess, 5000);
+document.addEventListener('DOMContentLoaded', () => {
+  updateProcess();
+  setInterval(updateProcess, 5000);
+});
 </script>
 {% endblock %}

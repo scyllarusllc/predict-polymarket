@@ -1,5 +1,25 @@
 # Predict Polymarket
 
+## Safe Lead（安全领先）
+
+`/strategy/safe-lead` 对 BTC 5 分钟盘回放最后 120 秒的领先侧。模型用 Coinbase 现货和基于 Gamma 官方 TWAP 边界值的滚动基差估计收盘 TWAP。Safe Lead 入场要求 |z| ≥ 1.5，领先侧卖一 85–99¢。比较 Taker、符合 $0.50 成交额门槛的纸上 Maker 及四个价格基线。页面提供两种仓位、经验胜率、定价偏差诊断、概率校准和逐笔日志。采集进程持续更新报告，模拟数据保存在 `data/safe_lead.sqlite3`。
+
+开盘时按 Coinbase 现货标记此前 30 分钟已实现波动及 1 小时趋势。低、中、高波动的阈值只使用开盘前 30 天内已记录的轮次。四个价格基线可按波动、买入方向相对趋势及 UTC 开盘日查看。各基线档须有至少 3 个已结算交易日且含低波交易，策略结论还需至少 300 笔已结算交易。
+
+## Safe Lead 实盘
+
+在服务器运行 `.venv/bin/python -m live_trade` 初始化管理密钥。通过服务器终端读取 `data/trade-private/admin.key`，并用该密钥登录 HTTPS 页面 `/trade/settings`。输入 Polymarket 钱包地址和签名私钥。已有 CLOB 三件套可以一起填写。钱包凭据加密保存在 `data/trade-private/wallet.enc`，生产订单账本使用 `TRADE_DATABASE_URL` 指定的 PostgreSQL 数据库。
+
+也可以通过项目根目录的 `.env` 提供 `POLYMARKET_WALLET_ADDRESS` 和 `POLYMARKET_PRIVATE_KEY`，并可选提供成套的 `POLYMARKET_CLOB_API_KEY`、`POLYMARKET_CLOB_API_SECRET`、`POLYMARKET_CLOB_API_PASSPHRASE`。将 `.env` 权限设为 `600`。同时设置签名私钥和钱包地址后，实盘页优先使用 `.env`。
+
+`/trade/safe-lead-realtime` 显示当前 BTC 5 分钟盘口、Firefox 直接入场的实时信号及本页实际提交的订单。选择 Up 或 Down、含费预算和最高买价后，在预览窗口手动确认即可向 Polymarket CLOB 提交 FAK 买单。交易日志用已确认成交和官方结算结果计算持有到结算的盈亏，手续费按市场费率估算。Polymarket 返回超时等不确定结果时，请先核对订单记录再决定是否下新单。研究页继续记录纸上交易。
+
+## Early Longshot
+
+`/strategy/early-longshot` 按 BTC、ETH、SOL、XRP 的 5 分钟和 15 分钟涨跌市场查看历史回测及实时纸上交易日志。四个价档并行观察，也可切换至每轮仅取首次触发。每笔最多投入含费 $1，按卖一挂量限制份额，比较持有、最小成本锁定、等份额锁定与止盈。盘口异常触发保留在日志，排除于绩效汇总。
+
+采集进程约每秒拉取一次八个市场的盘口及 Coinbase 现货，并核对官方结算。新采集使用 `data/early_longshot.sqlite3`，首次启动会导入已有的 BTC 5 分钟与 15 分钟盘口。完整规则、市场费率、日报和纸上日志保存在本机。累计日报于 UTC 午夜后生成，页面可选择日期查看。只读取公开数据，无钱包及订单连接。
+
 ## 其他只读策略研究
 
 顶部导航另有四页：`/strategy/two-sided-maker` 用历史盘口卖一穿价作挂单可能成交的上界估计，并显示单侧风险；`/strategy/strike-ladder` 用两个市场 ID、行权价和实时卖一检查同到期日阶梯，规则仍需人工确认；`/strategy/traditional-market-comparison` 为传统市场与 Polymarket 同事件概率提供手工对照计算器，不自动获取 CME 数据；`/strategy/rules-arbitrage` 并排显示两个市场的官方结算规则、来源和结束时间，供人工审阅。所有页面不提交订单，历史快照不能证明 maker 成交或同时成交。
@@ -28,7 +48,7 @@ make dev
 
 ## AI 简体中文翻译
 
-列表会逐批把市场问题翻译为简体中文；详情页也翻译市场说明。提示词要求保留日期、数值、否定条件和结算术语，英文原文始终可查看。翻译由 Gemini 生成，并缓存在 `data/translations.sqlite3`；缓存文件不包含 API 密钥。默认读取相邻 `artemis/.env` 中的 `GEMINI_API_KEY`，也可直接设置该环境变量，或用 `TRANSLATION_ENV_FILE` 指向自己的密钥文件。无密钥或翻译服务失败时显示英文原文。AI 翻译仍可能出错，具体判断以英文原文及 Polymarket 官方规则为准。
+列表会逐批把市场问题翻译为简体中文，详情页也翻译市场说明。英文原文始终可查看。生产环境将 Gemini 译文缓存在 PostgreSQL 的 `translations` schema。默认读取相邻 `artemis/.env` 中的 `GEMINI_API_KEY`，也可直接设置该环境变量，或用 `TRANSLATION_ENV_FILE` 指向自己的密钥文件。无密钥或翻译服务失败时显示英文原文。具体判断以英文原文及 Polymarket 官方规则为准。
 
 ## 市场分类
 
@@ -44,7 +64,7 @@ make dev
 
 默认触发条件：开盘前 120 秒，任一侧最低卖价 ≤ $0.02。之后只用更晚采到的另一侧卖价判断能否在设定阈值和费用假设内锁定。页面显示触发次数、已结束市场的锁定率、价位深度、时间分组和日汇总，并提供等份额、最小对冲及资金限制下最大便宜侧收益的静态计算器。
 
-所有记录只是盘口观察，不是实际成交。未锁定仓位的最终结算盈亏没有被当成零，也不纳入已锁定利润。要判断整体期望值，还需要持续采样、核对官方结算结果，并使用真实费用、滑点与可成交深度。应用没有钱包或下单功能。
+所有记录只是盘口观察，不是实际成交。未锁定仓位的最终结算盈亏没有被当成零，也不纳入已锁定利润。要判断整体期望值，还需要持续采样、核对官方结算结果，并使用真实费用、滑点与可成交深度。此研究页为只读模式。
 
 研究页图表沿用 `alpaca-trading` 的 Chart.js 风格：当前 5 分钟市场的 Up/Down 最低卖价（美分）与触发价线、同期 Coinbase BTC/USD 现货价。图表横轴固定从本轮开盘时间到开盘后 5 分钟，开盘时就预留整个窗口；只绘制本轮实际记录的样本，每 5 秒更新。换轮次时切换到新的固定窗口，采样缺口不补造数据。Chart.js 的许可文件见 `static/chart-LICENSE.md`。
 
@@ -67,6 +87,14 @@ BTC 现货图标题旁显示最新 Coinbase 现价相对 Polymarket 开盘目标
 价位对照表另显示“便宜侧每次最多投入 $1”的纸上情景：份额 = min($1 ÷ 触发卖价、当时该档卖一挂量)，再根据之后首次满足锁定条件的另一侧挂量计算可补仓份额与额外资金。最终按官方结算方向计入两侧收入和固定费用假设。表格金额是已结算信号的合计；若卖一档数量不足，首笔实际按模型花费可能少于 $1。它仍假设能按快照价格成交，不能代表 maker 挂单的实际盈亏。
 
 ## 实时采集进程
+
+生产通过本机 Unix socket 连接 PostgreSQL。`MARKET_DATABASE_URL` 提供行情及官方结果，`TRADE_DATABASE_URL` 提供实盘订单与决策账本，`APP_DATABASE_URL` 提供 Firefox 采集、策略研究、应用设置、Chainlink 报价、股票研究与翻译缓存。行情采集使用 `predict_market_writer`，网页和实盘策略使用只读的 `predict_market_reader`。部署设置 `PREDICT_REQUIRE_POSTGRES=1` 后，缺少连接配置会显式报错。
+
+首次迁移时，先创建 PostgreSQL 空库和 `market_store.SCHEMA`，再使用写入角色运行 `migrate_market_store.py bootstrap`。`shadow` 持续同步 SQLite 事务记录的变更。`verify` 在同一个 SQLite 快照上比较每张表的全部字段。切换时先暂停采集，停止并行同步，运行 `drain`，再用 PostgreSQL 连接重启采集和网页服务。
+
+`migrate_app_store.py` 对辅助数据库执行同样的回填、并行同步和核对。实盘账本使用 `migrate_trade_store.py`，在停止实盘服务后复制所有字段和订单排序编号，逐行验证再启动。
+
+生产 PostgreSQL 使用数据校验和、连续 WAL 归档及 `scripts/backup_market_store.sh` 的每日校验备份。备份保留最近三份以及从最旧备份开始恢复所需的 WAL。
 
 `make dev` 自动启动独立采集进程；网页重载或关闭后，采集继续。`make collect` 可单独启动，`make process` 查看进程与三条数据流，`make stop-collect` 停止采集。`/process` 页面每 5 秒显示 5m、15m、1h 的最新快照、累计数量与请求耗时。进程每分钟尝试补齐已到期轮次的官方结果；停机期间不补造盘口快照。日志在 `data/collector.log`。
 

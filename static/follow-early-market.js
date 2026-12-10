@@ -8,7 +8,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const response = await fetch('/api/strategy/follow-early-market', {cache: 'no-store'});
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
-    status.textContent = `登记于 ${new Date(data.registered_ms).toLocaleString()}；登记后已记录 ${data.observed_post_registration_rounds} 轮。`;
+    status.textContent = `登记于 ${SiteTime.format(data.registered_ms)}；登记后已记录 ${data.observed_post_registration_rounds} 轮。`;
     body.replaceChildren();
     for (const [label, item] of [['市场热门侧', data.baseline], ['模型低估热门侧 >5¢', data.reverse_model]]) {
       const row = body.insertRow();
@@ -22,7 +22,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     recent.replaceChildren();
     for (const t of data.baseline.recent) {
       const line = document.createElement('p');
-      line.textContent = `${new Date(t.observed_ms).toLocaleString()} · ${t.side.toUpperCase()} · 市场 ${Math.round(t.market_probability * 100)}% · 卖一 ${Math.round(t.ask * 100)}¢ · 投入 ${money(t.cost)} · 结算盈亏 ${money(t.pnl)}`;
+      line.textContent = `${SiteTime.format(t.observed_ms)} · ${t.side.toUpperCase()} · 市场 ${Math.round(t.market_probability * 100)}% · 卖一 ${Math.round(t.ask * 100)}¢ · 投入 ${money(t.cost)} · 结算盈亏 ${money(t.pnl)}`;
       recent.append(line);
     }
     if (!data.baseline.recent.length) recent.textContent = '登记后尚无符合条件的已结算交易。';
