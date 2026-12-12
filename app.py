@@ -35,6 +35,7 @@ import kalshi_data
 import kalshi_firefox
 import kalshi_calibration
 import kalshi_credentials
+import kalshi_live_dual_bid
 import kalshi_web
 import lead_fade_books
 import safe_lead
@@ -117,6 +118,8 @@ def start_study_collector():
         name='realtime-report', daemon=True))
     kalshi_data.initialize()
     kalshi_firefox.initialize()
+    app.state.book_threads.append(threading.Thread(target=kalshi_live_dual_bid.worker,
+        args=(app.state.auto_stopping,),name='kalshi-dual-live',daemon=True))
     app.state.book_threads.extend(kalshi_data.workers(app.state.auto_stopping, live_trade.admin_key))
     for thread in app.state.book_threads:
         thread.start()
@@ -572,9 +575,10 @@ async def protect_trade_responses(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
     kalshi_settings = path in ('/kalshi/settings','/kalshi/early-momentum/settings')
-    admin_page = path.startswith('/trade/') or kalshi_settings or path in ('/stocks/settings', '/stocks/paper')
+    dual_bid = path == '/kalshi/dual-bid' or path == '/api/kalshi/early-momentum/one-share/live'
+    admin_page = path.startswith('/trade/') or kalshi_settings or dual_bid or path in ('/stocks/settings', '/stocks/paper')
     if (path.startswith(('/trade/', '/api/trade/', '/api/kalshi/settings/'))
-            or kalshi_settings or path in ('/stocks/settings','/api/stocks/settings',
+            or kalshi_settings or dual_bid or path in ('/stocks/settings','/api/stocks/settings',
                                            '/api/kalshi/early-momentum/settings', '/api/kalshi/early-momentum/feed')):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Frame-Options'] = 'DENY'
@@ -889,7 +893,7 @@ def kalshi_momentum_page(request: Request):
 
 @app.get('/kalshi/dual-bid', response_class=HTMLResponse)
 def kalshi_dual_bid_page(request: Request):
-    return templates.TemplateResponse(request, 'kalshi_dual_bid.html', {})
+    return templates.TemplateResponse(request, 'kalshi_dual_bid.html', {'authenticated':live_trade.authorized(request)})
 
 
 @app.get('/kalshi/calibration', response_class=HTMLResponse)
