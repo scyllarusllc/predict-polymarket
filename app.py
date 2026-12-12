@@ -885,6 +885,11 @@ def kalshi_momentum_page(request: Request):
                                       {'versions': versions, 'verified': kalshi_data.VERIFIED})
 
 
+@app.get('/kalshi/dual-bid', response_class=HTMLResponse)
+def kalshi_dual_bid_page(request: Request):
+    return templates.TemplateResponse(request, 'kalshi_dual_bid.html', {})
+
+
 @app.get('/kalshi/calibration', response_class=HTMLResponse)
 def kalshi_calibration_page(request: Request):
     return templates.TemplateResponse(request, 'kalshi_calibration.html', {})
