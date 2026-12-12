@@ -4,6 +4,7 @@
 {% set path = request.url.path %}
 {% set live_trade_page = path.startswith('/trade/') and not paper_trade_page %}
 {% set stocks_page = path == '/stocks' or path.startswith('/stocks/') %}
+{% set kalshi_page = path.startswith('/kalshi/') %}
 {% set realtime = request.query_params.get('category') == 'realtime' %}
 {% set strategies = [
   ('/strategy/cheap-side-early-entry', '低价侧早进场'),
@@ -73,6 +74,11 @@
           {{ nav_link('/stocks/settings', '股票设置', path == '/stocks/settings') }}
         </div>
         <div class="site-nav-group">
+          <h2>Kalshi</h2>
+          {{ nav_link('/kalshi/early-momentum', 'Early Momentum · 早盘追涨', path == '/kalshi/early-momentum') }}
+          {{ nav_link('/kalshi/early-momentum/settings', 'Early Momentum 设置', path == '/kalshi/early-momentum/settings') }}
+        </div>
+        <div class="site-nav-group">
           <h2>实盘交易</h2>
           {{ nav_link('/trade/safe-lead-realtime', 'Safe Lead 实盘', path == '/trade/safe-lead-realtime') }}
           {{ nav_link('/trade/safe-lead-realtime/settings', 'Safe Lead 设置', path == '/trade/safe-lead-realtime/settings') }}
@@ -98,12 +104,12 @@
         </button>
         <div class="site-data-status">
           <span class="live-dot" aria-hidden="true"></span>
-          <span>{{ 'ALPACA MARKET DATA' if stocks_page else 'PUBLIC MARKET DATA' }}</span>
-          <span class="read-only">{{ '纸盘研究' if stocks_page else '实盘模式' if live_trade_page else '只读模式' }}</span>
+          <span>{{ 'KALSHI PUBLIC MARKET DATA' if kalshi_page else 'ALPACA MARKET DATA' if stocks_page else 'PUBLIC MARKET DATA' }}</span>
+          <span class="read-only">{{ '纸盘研究' if stocks_page or kalshi_page else '实盘模式' if live_trade_page else '只读模式' }}</span>
         </div>
       </header>
       <main id="site-main">{% block content %}{% endblock %}</main>
-      <footer>{% if stocks_page %}股票行情来自 Alpaca · 回测与 Alpaca 纸盘{% elif live_trade_page %}市场数据来自 Polymarket · 实盘订单通过 Polymarket CLOB 提交{% elif paper_trade_page %}数据来自 Polymarket 与 Coinbase · 仅纸上回放{% else %}数据：Polymarket Gamma API · 价格换算的概率不等于独立预测 · 无交易功能{% endif %}</footer>
+      <footer>{% if kalshi_page %}Kalshi 公共行情 · 仅模拟回放{% elif stocks_page %}股票行情来自 Alpaca · 回测与 Alpaca 纸盘{% elif live_trade_page %}市场数据来自 Polymarket · 实盘订单通过 Polymarket CLOB 提交{% elif paper_trade_page %}数据来自 Polymarket 与 Coinbase · 仅纸上回放{% else %}数据：Polymarket Gamma API · 价格换算的概率不等于独立预测 · 无交易功能{% endif %}</footer>
     </div>
   </div>
   <div id="update-toast" class="update-toast" role="status" aria-live="polite" hidden>

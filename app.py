@@ -31,6 +31,8 @@ import lead_fade
 import lead_fade_convergence
 import lead_fade_volatility
 import live_trade
+import kalshi_data
+import kalshi_web
 import lead_fade_books
 import safe_lead
 import safe_lead_collector
@@ -52,6 +54,7 @@ ROOT = Path(__file__).parent
 GAMMA = 'https://gamma-api.polymarket.com'
 app = FastAPI(title='Predict Polymarket')
 app.include_router(live_trade.router)
+app.include_router(kalshi_web.router)
 app.mount('/static', StaticFiles(directory=ROOT / 'static'), name='static')
 templates = Jinja2Templates(directory=ROOT / 'templates')
 _cache = {}
@@ -108,6 +111,8 @@ def start_study_collector():
     app.state.book_threads.append(threading.Thread(
         target=safe_lead_realtime.refresh_worker, args=(app.state.auto_stopping,),
         name='realtime-report', daemon=True))
+    kalshi_data.initialize()
+    app.state.book_threads.extend(kalshi_data.workers(app.state.auto_stopping, live_trade.admin_key))
     for thread in app.state.book_threads:
         thread.start()
 
