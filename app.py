@@ -32,6 +32,7 @@ import lead_fade_convergence
 import lead_fade_volatility
 import live_trade
 import kalshi_data
+import kalshi_firefox
 import kalshi_calibration
 import kalshi_web
 import lead_fade_books
@@ -113,6 +114,7 @@ def start_study_collector():
         target=safe_lead_realtime.refresh_worker, args=(app.state.auto_stopping,),
         name='realtime-report', daemon=True))
     kalshi_data.initialize()
+    kalshi_firefox.initialize()
     app.state.book_threads.extend(kalshi_data.workers(app.state.auto_stopping, live_trade.admin_key))
     for thread in app.state.book_threads:
         thread.start()
