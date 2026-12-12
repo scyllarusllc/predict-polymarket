@@ -886,7 +886,7 @@ def kalshi_momentum_settings_page(request: Request):
         version = kalshi_data.version(con)
         api, secret = kalshi_data.feed_settings(con)
     response = templates.TemplateResponse(request, 'kalshi_momentum_settings.html', {
-        'version': version, 'defaults': kalshi_data.Settings().model_dump(), 'apis': kalshi_data.APIS,
+        'kalshi_version': version, 'defaults': kalshi_data.Settings().model_dump(), 'apis': kalshi_data.APIS,
         'api': api, 'cf_configured': bool(secret), 'authenticated': live_trade.authorized(request),
     })
     response.headers['Cache-Control'] = 'no-store'
