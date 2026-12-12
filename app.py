@@ -32,6 +32,7 @@ import lead_fade_convergence
 import lead_fade_volatility
 import live_trade
 import kalshi_data
+import kalshi_calibration
 import kalshi_web
 import lead_fade_books
 import safe_lead
@@ -880,6 +881,16 @@ def kalshi_momentum_page(request: Request):
         versions = kalshi_data.versions(con)
     return templates.TemplateResponse(request, 'kalshi_momentum.html',
                                       {'versions': versions, 'verified': kalshi_data.VERIFIED})
+
+
+@app.get('/kalshi/calibration', response_class=HTMLResponse)
+def kalshi_calibration_page(request: Request):
+    return templates.TemplateResponse(request, 'kalshi_calibration.html', {})
+
+
+@app.get('/api/kalshi/calibration')
+def kalshi_calibration_api():
+    return kalshi_calibration.report(ZoneInfo(load_settings().timezone))
 
 
 @app.get('/kalshi/early-momentum/settings', response_class=HTMLResponse)
