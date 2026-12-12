@@ -891,8 +891,8 @@ def kalshi_calibration_page(request: Request):
 
 
 @app.get('/api/kalshi/calibration')
-def kalshi_calibration_api():
-    return kalshi_calibration.report(ZoneInfo(load_settings().timezone))
+def kalshi_calibration_api(browser_timezone: str | None = Query(None, max_length=80)):
+    return kalshi_calibration.report(kalshi_web.site_zone(browser_timezone))
 
 
 @app.get('/kalshi/early-momentum/settings', response_class=HTMLResponse)
