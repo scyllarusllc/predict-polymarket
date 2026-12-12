@@ -566,9 +566,11 @@ def stock_csv_response(rows,fields,filename):
 async def protect_trade_responses(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
-    admin_page = path.startswith('/trade/') or path in ('/stocks/settings', '/stocks/paper')
+    kalshi_settings = path == '/kalshi/early-momentum/settings'
+    admin_page = path.startswith('/trade/') or kalshi_settings or path in ('/stocks/settings', '/stocks/paper')
     if (path.startswith(('/trade/', '/api/trade/'))
-            or request.url.path in ('/stocks/settings','/api/stocks/settings')):
+            or kalshi_settings or path in ('/stocks/settings','/api/stocks/settings',
+                                           '/api/kalshi/early-momentum/settings', '/api/kalshi/early-momentum/feed')):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['Referrer-Policy'] = 'no-referrer'
