@@ -34,6 +34,7 @@ import live_trade
 import kalshi_data
 import kalshi_firefox
 import kalshi_calibration
+import kalshi_credentials
 import kalshi_web
 import lead_fade_books
 import safe_lead
@@ -57,6 +58,7 @@ GAMMA = 'https://gamma-api.polymarket.com'
 app = FastAPI(title='Predict Polymarket')
 app.include_router(live_trade.router)
 app.include_router(kalshi_web.router)
+app.include_router(kalshi_web.settings_router)
 app.mount('/static', StaticFiles(directory=ROOT / 'static'), name='static')
 templates = Jinja2Templates(directory=ROOT / 'templates')
 _cache = {}
@@ -569,9 +571,9 @@ def stock_csv_response(rows,fields,filename):
 async def protect_trade_responses(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
-    kalshi_settings = path == '/kalshi/early-momentum/settings'
+    kalshi_settings = path in ('/kalshi/settings','/kalshi/early-momentum/settings')
     admin_page = path.startswith('/trade/') or kalshi_settings or path in ('/stocks/settings', '/stocks/paper')
-    if (path.startswith(('/trade/', '/api/trade/'))
+    if (path.startswith(('/trade/', '/api/trade/', '/api/kalshi/settings/'))
             or kalshi_settings or path in ('/stocks/settings','/api/stocks/settings',
                                            '/api/kalshi/early-momentum/settings', '/api/kalshi/early-momentum/feed')):
         response.headers['Cache-Control'] = 'no-store'
@@ -900,14 +902,25 @@ def kalshi_calibration_api(browser_timezone: str | None = Query(None, max_length
     return kalshi_calibration.report(kalshi_web.site_zone(browser_timezone))
 
 
+@app.get('/kalshi/settings', response_class=HTMLResponse)
+def kalshi_account_settings_page(request: Request):
+    authenticated = live_trade.authorized(request)
+    with kalshi_data.database() as con:
+        api, secret = kalshi_data.feed_settings(con)
+        credentials = kalshi_credentials.status(con) if authenticated else None
+    return templates.TemplateResponse(request, 'kalshi_settings.html', {
+        'api':api, 'apis':kalshi_data.APIS, 'cf_configured':bool(secret),
+        'authenticated':authenticated, 'credentials':credentials,
+    })
+
+
 @app.get('/kalshi/early-momentum/settings', response_class=HTMLResponse)
 def kalshi_momentum_settings_page(request: Request):
     with kalshi_data.database() as con:
         version = kalshi_data.version(con)
-        api, secret = kalshi_data.feed_settings(con)
     response = templates.TemplateResponse(request, 'kalshi_momentum_settings.html', {
-        'kalshi_version': version, 'defaults': kalshi_data.Settings().model_dump(), 'apis': kalshi_data.APIS,
-        'api': api, 'cf_configured': bool(secret), 'authenticated': live_trade.authorized(request),
+        'kalshi_version': version, 'defaults': kalshi_data.Settings().model_dump(),
+        'authenticated': live_trade.authorized(request),
     })
     response.headers['Cache-Control'] = 'no-store'
     return response
