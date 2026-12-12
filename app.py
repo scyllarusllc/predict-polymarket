@@ -575,7 +575,7 @@ async def protect_trade_responses(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
     kalshi_settings = path in ('/kalshi/settings','/kalshi/early-momentum/settings')
-    dual_bid = path == '/kalshi/dual-bid' or path.startswith('/api/kalshi/early-momentum/one-share/live')
+    dual_bid = path in ('/kalshi/dual-bid','/kalshi/dual-bid/speeds') or path.startswith('/api/kalshi/early-momentum/one-share/live')
     admin_page = path.startswith('/trade/') or kalshi_settings or dual_bid or path in ('/stocks/settings', '/stocks/paper')
     if (path.startswith(('/trade/', '/api/trade/', '/api/kalshi/settings/'))
             or kalshi_settings or dual_bid or path in ('/stocks/settings','/api/stocks/settings',
@@ -894,6 +894,12 @@ def kalshi_momentum_page(request: Request):
 @app.get('/kalshi/dual-bid', response_class=HTMLResponse)
 def kalshi_dual_bid_page(request: Request):
     return templates.TemplateResponse(request, 'kalshi_dual_bid.html', {'authenticated':live_trade.authorized(request)})
+
+
+@app.get('/kalshi/dual-bid/speeds', response_class=HTMLResponse)
+def kalshi_dual_bid_speeds_page(request: Request):
+    return templates.TemplateResponse(request, 'kalshi_dual_bid_speeds.html',
+                                      {'authenticated':live_trade.authorized(request)})
 
 
 @app.get('/kalshi/calibration', response_class=HTMLResponse)

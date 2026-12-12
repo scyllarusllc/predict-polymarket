@@ -5,7 +5,7 @@
 {% set live_trade_page = path.startswith('/trade/') and not paper_trade_page %}
 {% set stocks_page = path == '/stocks' or path.startswith('/stocks/') %}
 {% set kalshi_page = path.startswith('/kalshi/') %}
-{% set kalshi_live_page = path == '/kalshi/dual-bid' %}
+{% set kalshi_live_page = path == '/kalshi/dual-bid' or path == '/kalshi/dual-bid/speeds' %}
 {% set realtime = request.query_params.get('category') == 'realtime' %}
 {% set strategies = [
   ('/strategy/cheap-side-early-entry', '低价侧早进场'),
@@ -79,6 +79,7 @@
           {{ nav_link('/kalshi/early-momentum', 'Early Momentum · 早盘追涨', path == '/kalshi/early-momentum') }}
           {{ nav_link('/kalshi/early-momentum/settings', 'Early Momentum 设置', path == '/kalshi/early-momentum/settings') }}
           {{ nav_link('/kalshi/dual-bid', '35¢ 双边挂单', path == '/kalshi/dual-bid') }}
+          {{ nav_link('/kalshi/dual-bid/speeds', '双边挂单 · 下单延迟', path == '/kalshi/dual-bid/speeds') }}
           {{ nav_link('/kalshi/calibration', 'Calibration · 盘口校准', path == '/kalshi/calibration') }}
           {{ nav_link('/kalshi/settings', 'Kalshi API 设置', path == '/kalshi/settings') }}
         </div>
