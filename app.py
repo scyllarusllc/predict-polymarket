@@ -865,3 +865,24 @@ def browser_opening_target(slug: str):
         row = con.execute('SELECT opening FROM boundaries WHERE opened=? ORDER BY open_seen DESC LIMIT 1',
                           (int(match[1]),)).fetchone()
     return {'slug': slug, 'official_target': row['opening'] if row else None}
+
+
+@app.get('/kalshi/early-momentum', response_class=HTMLResponse)
+def kalshi_momentum_page(request: Request):
+    with kalshi_data.database() as con:
+        versions = kalshi_data.versions(con)
+    return templates.TemplateResponse(request, 'kalshi_momentum.html',
+                                      {'versions': versions, 'verified': kalshi_data.VERIFIED})
+
+
+@app.get('/kalshi/early-momentum/settings', response_class=HTMLResponse)
+def kalshi_momentum_settings_page(request: Request):
+    with kalshi_data.database() as con:
+        version = kalshi_data.version(con)
+        api, secret = kalshi_data.feed_settings(con)
+    response = templates.TemplateResponse(request, 'kalshi_momentum_settings.html', {
+        'version': version, 'defaults': kalshi_data.Settings().model_dump(), 'apis': kalshi_data.APIS,
+        'api': api, 'cf_configured': bool(secret), 'authenticated': live_trade.authorized(request),
+    })
+    response.headers['Cache-Control'] = 'no-store'
+    return response
