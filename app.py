@@ -37,6 +37,7 @@ import kalshi_calibration
 import kalshi_credentials
 import kalshi_live_dual_bid
 import kalshi_live_pnl
+import kalshi_dual_bid_hybrid
 import kalshi_web
 import lead_fade_books
 import safe_lead
@@ -123,6 +124,8 @@ def start_study_collector():
         args=(app.state.auto_stopping,),name='kalshi-dual-live',daemon=True))
     app.state.book_threads.append(threading.Thread(target=kalshi_live_pnl.worker,
         args=(app.state.auto_stopping,),name='kalshi-dual-fills',daemon=True))
+    app.state.book_threads.append(threading.Thread(target=kalshi_dual_bid_hybrid.worker,
+        args=(app.state.auto_stopping,),name='kalshi-dual-paper-hybrid',daemon=True))
     app.state.book_threads.extend(kalshi_data.workers(app.state.auto_stopping, live_trade.admin_key))
     for thread in app.state.book_threads:
         thread.start()
