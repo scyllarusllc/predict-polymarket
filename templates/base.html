@@ -37,7 +37,7 @@
   <script defer src="/static/auto-refresh.js?v={{ version }}"></script>
   {% block head %}{% endblock %}
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
   <div class="site-shell">
     <aside class="site-sidebar" id="site-sidebar">
       <div class="site-sidebar-head">
