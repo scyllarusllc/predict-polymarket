@@ -1147,6 +1147,47 @@
 .trade-page-tools a:focus-visible { outline: 2px solid #428365; outline-offset: 1px; }
 .trade-page-tools .trade-page-tools-settings { margin-inline-start: auto; background-color: #e4f0e8; color: #21573f; font-weight: 700; }
 .trade-page-tools .trade-page-tools-settings:is(:hover, :focus-visible) { background-color: #d3e8db; }
+.trade-auto-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+  color: #355749;
+}
+.trade-auto-control p { margin: 0; font-size: .82rem; }
+.trade-auto-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid #c9ded1;
+  border-radius: 8px;
+  background: #f5faf7;
+  color: #21573f;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.trade-auto-switch:disabled { cursor: default; opacity: .66; }
+.trade-auto-switch-track {
+  display: inline-flex;
+  align-items: center;
+  width: 30px;
+  height: 17px;
+  padding: 2px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: #64766d;
+}
+.trade-auto-switch-track::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: white;
+}
+.trade-auto-switch[aria-checked="true"] .trade-auto-switch-track { justify-content: flex-end; background: #197655; }
 .trade-workspace-panel { border-color: #d7e5dd; }
 .trade-recent-orders { margin-block: 14px; }
 .trade-recent-orders h3 { margin: 0 0 8px; }
