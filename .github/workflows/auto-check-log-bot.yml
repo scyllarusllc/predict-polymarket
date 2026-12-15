@@ -1,0 +1,21 @@
+name: Predict collector health bot tests
+
+on:
+  pull_request:
+    paths:
+      - "auto_check_log_bot.py"
+      - "tests/test_auto_check_log_bot.py"
+      - ".github/workflows/auto-check-log-bot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-auto-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test health monitoring without real APIs or trading
+        run: python3 -m unittest discover -s tests -p 'test_auto_check_log_bot.py' -v
